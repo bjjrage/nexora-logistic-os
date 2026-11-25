@@ -50,6 +50,11 @@ export class MerchantStock {
       ensure(old || row.name, 'VALIDATION_ERROR', label + ' necesita un nombre para crear el producto.', 400);
       ensure(row.quantity !== null || old?.quantity != null, 'NOT_FOUND', label + ' no tiene registro en tu depósito.', 404);
       if (!old) await verifyProductCodes(this.store, actor.orgId, client, '', row.sku, null);
+      if (row.quantity === null && old) {
+        const pending = await this.store.all("SELECT manifest FROM merchant_transfers WHERE org_id=? AND client_id=? AND state IN ('PREPARED','TRANSIT','DIFFERENCE')",actor.orgId,client);
+        ensure(!pending.some(t=>JSON.parse(t.manifest).some((i:{productId:string})=>i.productId===old.id)),
+          'INVALID_TRANSITION','El producto tiene un traslado pendiente.',409);
+      }
       const before = old?.quantity ?? null;
       const after = row.quantity === undefined ? before : row.quantity;
       const name = row.name ?? String(old.name);

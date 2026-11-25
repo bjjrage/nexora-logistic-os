@@ -8,6 +8,7 @@ import HelpTip from './HelpTip';
 import StatCard from './StatCard';
 import { customerBadge, customerState, movementLabels } from './customer-labels';
 import CustomerOrders, { type CustomerOrder } from './portal/CustomerOrders';
+import TransferBoard from './TransferBoard';
 import CustomerProducts from './portal/CustomerProducts';
 import { customerData } from './api';
 import { usePortalRead, type CustomerPage } from './portal/customer-data';
@@ -37,7 +38,7 @@ const navigation = [
 ] as const;
 
 type Section = typeof navigation[number]['id'];
-type View = Section | 'inventario/movimientos' | 'inventario/propio';
+type View = Section | 'inventario/movimientos' | 'inventario/propio' | 'inventario/envios';
 
 const sections: Record<Section, { title: string; help: string }> = {
   inicio: { title: 'Mi mercadería', help: 'Resumen de tu catálogo, stock NEXORA, pedidos y movimientos.' },
@@ -52,7 +53,7 @@ const number = new Intl.NumberFormat('es');
 
 function currentView(): View {
   const hash = window.location.hash.slice(1);
-  if (hash === 'inventario/movimientos' || hash === 'inventario/propio') return hash;
+  if (hash === 'inventario/movimientos' || hash === 'inventario/propio' || hash === 'inventario/envios') return hash;
   return navigation.find(item => item.id === hash)?.id ?? 'inicio';
 }
 
@@ -119,7 +120,7 @@ export default function CustomerPortal({ user, busy, onLogout }: Props) {
   const [stockFilter, setStockFilter] = useState<CustomerStockFilter>('');
   const [locationFilter, setLocationFilter] = useState<ClientLocation | null>(null);
   const [revision, setRevision] = useState(0);
-  const section = view === 'inventario/movimientos' || view === 'inventario/propio' ? 'inventario' : view;
+  const section = view === 'inventario/movimientos' || view === 'inventario/propio' || view === 'inventario/envios' ? 'inventario' : view;
   const stockView = view === 'inicio' || view === 'inventario';
   const showGlobalLogout = view !== 'configuracion' || !user.clientId;
   const stockRead = usePortalRead<StockSummary>(user.clientId && stockView ? '/inventory' : null, revision);
@@ -185,6 +186,7 @@ export default function CustomerPortal({ user, busy, onLogout }: Props) {
           {section === 'inventario' && <nav className="workspace-tabs customer-tabs" aria-label="Vistas de inventario">
             <a className="button" href="#inventario" aria-current={view === 'inventario' ? 'page' : undefined}>Stock NEXORA</a>
             <a className="button" href="#inventario/propio" aria-current={view === 'inventario/propio' ? 'page' : undefined}>Depósito propio</a>
+            <a className="button" href="#inventario/envios" aria-current={view === 'inventario/envios' ? 'page' : undefined}>Enviar a NEXORA</a>
             <a className="button" href="#inventario/movimientos" aria-current={view === 'inventario/movimientos' ? 'page' : undefined}>Movimientos</a>
           </nav>}
           {stockView && <>
@@ -198,6 +200,7 @@ export default function CustomerPortal({ user, busy, onLogout }: Props) {
             <ClientLocations customer revision={revision} onSelect={location => showStock('', location)} />
           </>}
           {view === 'inicio' && <RecentActivity stock={stock} revision={revision} />}
+          {view === 'inventario/envios' && <TransferBoard />}
           {(view === 'productos' || view === 'inventario/propio') && <CustomerProducts key={view} own={view === 'inventario/propio'}
             revision={revision} refresh={() => setRevision(v => v + 1)} />}
           {view === 'inventario' && <>

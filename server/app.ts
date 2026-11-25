@@ -27,6 +27,7 @@ import {PasswordRecovery} from './password-recovery.ts';
 import {latestParcelAssignment} from './driver-access.ts';
 import {installBillingRoutes} from './billing.ts';
 import { clientErrorKinds, reportClientError, reportServerError } from './sentry.ts';
+import { Transfers } from './merchant-transfers.ts';
 import { MerchantStock } from './merchant-stock.ts';
 const customerDataPrefix = '/api/customer-data/';
 const customerRead = /^(inventory(\/(products|stock|locations\/stock|movements|export\.csv|movements\/export\.csv))?|orders\/(read|export\.csv)|quadminds\/shipments\/[a-f0-9-]+\/proofs|customer-evidence\/[a-f0-9-]+)$/i;
@@ -43,6 +44,7 @@ export function createApp(store: Database, tracking = new QuadMindsTracking(stor
     app.use((req, _res, next) => {
         if (req.path.startsWith(customerDataPrefix)) {
             const path = req.path.slice(customerDataPrefix.length);
+            if (path === 'transfers' && req.method === 'GET' || req.method === 'POST' && /^transfers\/(prepare|[a-f0-9-]{36}\/(dispatch|cancel))$/.test(path)) return next();
             if (req.method === 'GET' && path === 'merchant/stock.xlsx') return next();
             if (req.method === 'POST' && (path === 'merchant/preview' || path === 'merchant/save')) return next();
             ensure(['GET','HEAD'].includes(req.method) && customerRead.test(path),'NOT_FOUND','Recurso no encontrado.',404);
@@ -123,6 +125,13 @@ export function createApp(store: Database, tracking = new QuadMindsTracking(stor
     app.post('/api/customer/login', login(true));
     app.post('/api/customer/logout', logout(true));
     installCustomerAccess(app,store,auth);
+    const transfers = new Transfers(store);
+    const transferPath = customerDataPrefix + 'transfers';
+    app.get(transferPath,async(req,res)=>res.json(await transfers.board(await auth(req),false)));
+    app.post(transferPath+'/prepare',async(req,res)=>res.json(await transfers.prepare(await auth(req),req.body)));
+    for(const action of ['dispatch','cancel'])app.post(transferPath+'/:id/'+action,async(req,res)=>res.json(await transfers.dispatch(await auth(req),String(req.params.id),action==='cancel')));
+    app.get('/api/inventory/transfers',async(req,res)=>res.json(await transfers.board(await auth(req),true)));
+    app.post('/api/inventory/transfers/receive',async(req,res)=>res.json(await transfers.receive(await auth(req),req.body)));
     const merchant = new MerchantStock(store);
     app.get(customerDataPrefix + 'merchant/stock.xlsx', async (req,res) => {
       const workbook = await merchant.workbook(await auth(req), req.query);
