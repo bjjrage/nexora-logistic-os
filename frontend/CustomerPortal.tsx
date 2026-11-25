@@ -37,12 +37,12 @@ const navigation = [
 ] as const;
 
 type Section = typeof navigation[number]['id'];
-type View = Section | 'inventario/movimientos';
+type View = Section | 'inventario/movimientos' | 'inventario/propio';
 
 const sections: Record<Section, { title: string; help: string }> = {
   inicio: { title: 'Mi mercadería', help: 'Resumen de tu catálogo, stock NEXORA, pedidos y movimientos.' },
   productos: { title: 'Productos', help: 'Consultá el catálogo de tu comercio por producto, SKU o código de barras.' },
-  inventario: { title: 'Inventario', help: 'Las existencias corresponden a mercadería bajo custodia de NEXORA.' },
+  inventario: { title: 'Inventario', help: 'Consultá el stock NEXORA y gestioná las cantidades de tu depósito propio.' },
   conversaciones: { title: 'Conversaciones', help: 'La bandeja se habilitará con el motor de atención y los canales autorizados.' },
   'mi-bot': { title: 'Mi bot', help: 'La activación requiere un bot para tu comercio, conocimiento y canales verificados.' },
   pedidos: { title: 'Ventas/Pedidos', help: 'Consultá pedidos logísticos y sus comprobantes de entrega disponibles.' },
@@ -52,7 +52,7 @@ const number = new Intl.NumberFormat('es');
 
 function currentView(): View {
   const hash = window.location.hash.slice(1);
-  if (hash === 'inventario/movimientos') return hash;
+  if (hash === 'inventario/movimientos' || hash === 'inventario/propio') return hash;
   return navigation.find(item => item.id === hash)?.id ?? 'inicio';
 }
 
@@ -119,7 +119,7 @@ export default function CustomerPortal({ user, busy, onLogout }: Props) {
   const [stockFilter, setStockFilter] = useState<CustomerStockFilter>('');
   const [locationFilter, setLocationFilter] = useState<ClientLocation | null>(null);
   const [revision, setRevision] = useState(0);
-  const section = view === 'inventario/movimientos' ? 'inventario' : view;
+  const section = view === 'inventario/movimientos' || view === 'inventario/propio' ? 'inventario' : view;
   const stockView = view === 'inicio' || view === 'inventario';
   const showGlobalLogout = view !== 'configuracion' || !user.clientId;
   const stockRead = usePortalRead<StockSummary>(user.clientId && stockView ? '/inventory' : null, revision);
@@ -147,7 +147,7 @@ export default function CustomerPortal({ user, busy, onLogout }: Props) {
   const csv = stockView ? inventoryExport : view === 'pedidos'
     ? { path: '/orders/export.csv', label: 'Exportar pedidos' }
     : view === 'inventario/movimientos' ? { path: '/inventory/movements/export.csv', label: 'Exportar movimientos' } : null;
-  const canRefresh = csv || view === 'productos';
+  const canRefresh = csv || view === 'productos' || view === 'inventario/propio';
   const metrics = [
     { label: 'Productos', value: stock?.counts.products, status: '', action: 'Ver inventario completo' },
     { label: 'Disponibles', value: stock?.totals?.AVAILABLE, status: 'AVAILABLE', action: 'Ver stock disponible' },
@@ -174,6 +174,7 @@ export default function CustomerPortal({ user, busy, onLogout }: Props) {
         <div className="page-heading">
           <div className="help-label"><h1>{title}</h1><HelpTip label={title}>{sections[section].help}</HelpTip></div>
           {user.clientId && canRefresh && <div className="heading-actions">
+            {view === 'inicio' && <a className="button button-primary" href="#inventario/propio"><Boxes aria-hidden="true" />Gestionar mi depósito</a>}
             {csv && <a className="button button-secondary" href={customerData + csv.path} download><Download aria-hidden="true" />{csv.label}</a>}
             <button className="button button-secondary" type="button" onClick={() => setRevision(value => value + 1)}>
               <RefreshCw aria-hidden="true" />Actualizar
@@ -183,6 +184,7 @@ export default function CustomerPortal({ user, busy, onLogout }: Props) {
         {!user.clientId ? <div className="notice error" role="alert">Esta cuenta no tiene un cliente asociado. Contactá al equipo de Nexora.</div> : <>
           {section === 'inventario' && <nav className="workspace-tabs customer-tabs" aria-label="Vistas de inventario">
             <a className="button" href="#inventario" aria-current={view === 'inventario' ? 'page' : undefined}>Stock NEXORA</a>
+            <a className="button" href="#inventario/propio" aria-current={view === 'inventario/propio' ? 'page' : undefined}>Depósito propio</a>
             <a className="button" href="#inventario/movimientos" aria-current={view === 'inventario/movimientos' ? 'page' : undefined}>Movimientos</a>
           </nav>}
           {stockView && <>
@@ -196,15 +198,13 @@ export default function CustomerPortal({ user, busy, onLogout }: Props) {
             <ClientLocations customer revision={revision} onSelect={location => showStock('', location)} />
           </>}
           {view === 'inicio' && <RecentActivity stock={stock} revision={revision} />}
-          {view === 'productos' && <>
-            <CustomerProducts revision={revision} />
-            <Pending title="Gestión de catálogo" sections={['Edición e importación']} />
-          </>}
+          {(view === 'productos' || view === 'inventario/propio') && <CustomerProducts key={view} own={view === 'inventario/propio'}
+            revision={revision} refresh={() => setRevision(v => v + 1)} />}
           {view === 'inventario' && <>
             <CustomerStock key={stockFilter + ':' + (locationFilter?.id ?? '')} revision={revision} status={stockFilter}
               locationId={locationFilter?.id} locationName={locationFilter?.name}
-              onClearLocation={() => setLocationFilter(null)} onClearFilter={() => setStockFilter('')} />
-            <Pending title="Depósito propio" sections={[]} />
+              onSetStatus={setStockFilter} onClearLocation={() => setLocationFilter(null)} onClearFilter={() => setStockFilter('')} />
+
           </>}
           {view === 'inventario/movimientos' && <CustomerMovements revision={revision} />}
           {view === 'conversaciones' && <Pending title="Bandeja" sections={['Conversaciones y atención', 'WhatsApp', 'Instagram', 'Messenger']} />}

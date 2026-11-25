@@ -269,6 +269,8 @@ export class Inventory {
       const product=await this.product(actor,id);
       ensure(product.sku===body.expectedSku,'VERSION_CONFLICT','El SKU cambió. Revisá el producto antes de eliminarlo.',409);
       const clientId=String(product.client_id);
+      ensure(!await this.store.one('SELECT 1 AS found FROM merchant_stock WHERE product_id=? AND client_id=? AND org_id=?',id,clientId,actor.orgId),
+        'INVALID_TRANSITION','Retirá el registro del depósito propio antes de eliminar el producto.',409);
       const balances=await this.store.all('SELECT * FROM inventory_balances WHERE org_id=? AND client_id=? AND product_id=? AND quantity>0',actor.orgId,clientId,id);
       const units=await this.store.all("SELECT * FROM inventory_units WHERE org_id=? AND client_id=? AND product_id=? AND status IN ('AVAILABLE','RESERVED','VEHICLE','QUARANTINE')",actor.orgId,clientId,id);
       const stock=[...balances,...units];
@@ -999,15 +1001,22 @@ export class Inventory {
 
   async catalogPage(actor:InventoryActor,input:unknown={}){
     this.readAccess(actor);
-    const page=z.object({clientId:z.uuid().optional(),q:z.string().trim().max(200).default(''),limit:z.coerce.number().int().min(1).max(200).default(25),offset:z.coerce.number().int().min(0).max(1000000).default(0)}).parse(input);
+    const page=z.object({clientId:z.uuid().optional(),active:z.enum(['','1','0']).default(''),own:z.enum(['','all','positive','zero']).default(''),q:z.string().trim().max(200).default(''),limit:z.coerce.number().int().min(1).max(200).default(25),offset:z.coerce.number().int().min(0).max(1000000).default(0)}).parse(input);
     if(page.clientId)await this.client(actor,page.clientId,true);
     const clientId=actor.role==='CUSTOMER'?actor.clientId:page.clientId;
     ensure(actor.role!=='CUSTOMER'||clientId,'FORBIDDEN','Sesión sin cliente.',403);
     const filters=['p.org_id=?'],args:any[]=[actor.orgId];if(clientId){filters.push('p.client_id=?');args.push(clientId);}
     if(page.q){filters.push('(lower(p.sku) LIKE ? OR lower(p.name) LIKE ? OR lower(p.barcode) LIKE ?)');args.push(...Array(3).fill('%'+page.q.toLowerCase()+'%'));}
-    const from=`FROM inventory_products p WHERE ${filters.join(' AND ')}`;
+    const customer = actor.role === 'CUSTOMER';
+    if (page.active) { filters.push('p.active=?'); args.push(Number(page.active)); }
+    if (customer && page.own) {
+      filters.push({all:'s.quantity IS NOT NULL', positive:'s.quantity>0', zero:'s.quantity=0'}[page.own]);
+    }
+    const join = customer ? 'LEFT JOIN merchant_stock s ON s.product_id=p.id AND s.client_id=p.client_id AND s.org_id=p.org_id' : '';
+    const fields = customer ? 'p.*,s.quantity AS own_quantity,s.revision AS own_revision' : 'p.*';
+    const from=`FROM inventory_products p ${join} WHERE ${filters.join(' AND ')}`;
     const total=Number((await this.store.one(`SELECT COUNT(*) AS n ${from}`,...args))?.n??0);
-    const rows=await this.store.all(`SELECT p.* ${from} ORDER BY p.name,p.id LIMIT ? OFFSET ?`,...args,page.limit,page.offset);
+    const rows=await this.store.all(`SELECT ${fields} ${from} ORDER BY p.name,p.id LIMIT ? OFFSET ?`,...args,page.limit,page.offset);
     return {items:rows.map((row):Row=>({...camel(row),active:Boolean(row.active)})),total,limit:page.limit,offset:page.offset};
   }
   async lookupCode(actor:InventoryActor,input:unknown):Promise<{product:Row|null;unit:Row|null}>{

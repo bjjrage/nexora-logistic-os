@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {PostgresStore} from '../server/postgres.ts';
 import {Logistics} from '../server/domain.ts';
+import {MerchantStock} from '../server/merchant-stock.ts';
 import {Inventory} from '../server/inventory.ts';
 
 test('PostgreSQL aislado: consulta y exportación del portal conservan el aislamiento y los permisos del runtime',async()=>{
@@ -54,6 +55,27 @@ test('PostgreSQL aislado: consulta y exportación del portal conservan el aislam
         assert.equal((await inventory.movementsPage(customer,{q:'RECEPCION-'+foreign})).total,0);
         assert.equal((await inventory.orders(customer)).total,1);
       }
+      const merchant = new MerchantStock(store), customer = {...actor, id:randomUUID(),role:'CUSTOMER' as const,clientId:a};
+      await store.run('INSERT INTO customer_accounts(id,org_id,client_id,name,username,password_hash,enabled,created_at) VALUES(?,?,?,?,?,?,1,?)',
+        customer.id,orgId,a,'Comercio A','qa-'+customer.id,'synthetic',new Date().toISOString());
+      const rows = [{sku:'SKU-A',quantity:12},{sku:'PROPIO',name:'Solo depósito propio',quantity:0}];
+      const draft = await merchant.preview(customer,{rows});
+      const request = {rows,token:draft.token,commandId:randomUUID()};
+      assert.equal((await merchant.save(customer,request)).count,2);
+      assert.equal((await merchant.save(customer,request)).count,2);
+      assert.equal((await inventory.catalogPage(customer,{own:'zero'})).total,1);
+      assert.equal((await inventory.stockPage(customer,{q:'PROPIO'})).total,0);
+      const bCatalog=await inventory.catalogPage({...customer,clientId:b},{own:'all'});
+      assert.equal(bCatalog.total,0);
+      const deleteRows=[{sku:'SKU-A',quantity:null}];
+      const removal=await merchant.preview(customer,{rows:deleteRows});
+      const edits=[{sku:'SKU-A',quantity:5}];
+      const change=await merchant.preview(customer,{rows:edits});
+      await merchant.save(customer,{rows:edits,token:change.token,commandId:randomUUID()});
+      await assert.rejects(merchant.save(customer,{rows:deleteRows,token:removal.token,commandId:randomUUID()}),{code:'VERSION_CONFLICT'});
+      await assert.rejects(merchant.preview(customer,{rows:[{sku:'X-NUEVO',name:'Prueba',quantity:1},{sku:'x-nuevo',quantity:2}]}),{code:'VALIDATION_ERROR'});
+      await store.run('UPDATE customer_accounts SET enabled=0 WHERE id=?',customer.id);
+      await assert.rejects(merchant.preview(customer,{rows}),{code:'FORBIDDEN'});
       const invalid={...actor,role:'CUSTOMER',clientId:null};
       await assert.rejects(()=>inventory.exportOrdersCsv(invalid),(error:any)=>error.code==='FORBIDDEN');
       await assert.rejects(()=>inventory.exportMovementsCsv({...actor,role:'DRIVER'}),(error:any)=>error.code==='FORBIDDEN');

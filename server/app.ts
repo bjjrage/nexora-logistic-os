@@ -27,6 +27,7 @@ import {PasswordRecovery} from './password-recovery.ts';
 import {latestParcelAssignment} from './driver-access.ts';
 import {installBillingRoutes} from './billing.ts';
 import { clientErrorKinds, reportClientError, reportServerError } from './sentry.ts';
+import { MerchantStock } from './merchant-stock.ts';
 const customerDataPrefix = '/api/customer-data/';
 const customerRead = /^(inventory(\/(products|stock|locations\/stock|movements|export\.csv|movements\/export\.csv))?|orders\/(read|export\.csv)|quadminds\/shipments\/[a-f0-9-]+\/proofs|customer-evidence\/[a-f0-9-]+)$/i;
 export function createApp(store: Database, tracking = new QuadMindsTracking(store), quad = new QuadOperations(store),diagnostics=new Diagnostics()) {
@@ -42,6 +43,8 @@ export function createApp(store: Database, tracking = new QuadMindsTracking(stor
     app.use((req, _res, next) => {
         if (req.path.startsWith(customerDataPrefix)) {
             const path = req.path.slice(customerDataPrefix.length);
+            if (req.method === 'GET' && path === 'merchant/stock.xlsx') return next();
+            if (req.method === 'POST' && (path === 'merchant/preview' || path === 'merchant/save')) return next();
             ensure(['GET','HEAD'].includes(req.method) && customerRead.test(path),'NOT_FOUND','Recurso no encontrado.',404);
             req.url = '/api/' + req.url.slice(customerDataPrefix.length);
         }
@@ -56,7 +59,7 @@ export function createApp(store: Database, tracking = new QuadMindsTracking(stor
     app.use('/api', (req, res, next) => {
         if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
             const production=process.env.NODE_ENV==='production'||process.env.VERCEL==='1';
-            const portal = req.path.startsWith('/customer/');
+            const portal = req.path.startsWith('/customer/') || req.originalUrl.startsWith(customerDataPrefix);
             const allowed = new Set([...(production?[]:['http://127.0.0.1:5173','http://localhost:5173','http://127.0.0.1:5174','http://localhost:5174']), `${production?'https':'http'}://${req.headers.host}`, ...(process.env.ALLOWED_ORIGINS ?? '').split(',').map(s=>s.trim()).filter(Boolean)]);
             const origin = req.headers.origin;
             const wrongSurface = origin && (production && portal ? origin !== CUSTOMER_PORTAL_ORIGIN : origin === CUSTOMER_PORTAL_ORIGIN && !portal);
@@ -120,6 +123,13 @@ export function createApp(store: Database, tracking = new QuadMindsTracking(stor
     app.post('/api/customer/login', login(true));
     app.post('/api/customer/logout', logout(true));
     installCustomerAccess(app,store,auth);
+    const merchant = new MerchantStock(store);
+    app.get(customerDataPrefix + 'merchant/stock.xlsx', async (req,res) => {
+      const workbook = await merchant.workbook(await auth(req), req.query);
+      res.attachment('Inventario-propio.xlsx').send(workbook);
+    });
+    app.post(customerDataPrefix + 'merchant/preview', async (req,res) => res.json(await merchant.preview(await auth(req),req.body)));
+    app.post(customerDataPrefix + 'merchant/save', async (req,res) => res.json(await merchant.save(await auth(req),req.body)));
     installInventoryRoutes(app,store,auth);
     installQuadOperationRoutes(app,store,auth,quad);
     // Inventory/customer read routes are registered above the internal-operation boundary.

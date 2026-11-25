@@ -87,7 +87,7 @@ test('Clientes → Depósito habilita, suspende y reactiva un portal de consulta
     await expect(page.getByRole('link',{name:'Abrir portal'})).toHaveAttribute('href',origin+'/portal/');
     await expect(page.getByRole('tooltip')).toHaveCount(0);
     await page.getByRole('button',{name:'Ayuda: Acceso al portal',exact:true}).hover();
-    await expect(page.getByRole('tooltip')).toContainText('Cada usuario consulta y exporta únicamente');
+    await expect(page.getByRole('tooltip')).toContainText('gestiona su catálogo y depósito propio');
     await page.keyboard.press('Escape');
     await expect(page.getByRole('tooltip')).toHaveCount(0);
     await page.getByRole('button',{name:'Ayuda: Usuario de ingreso',exact:true}).hover();
@@ -154,7 +154,7 @@ test('Clientes → Depósito habilita, suspende y reactiva un portal de consulta
     await desktopNav.getByRole('link',{name:'Productos',exact:true}).click();
     await expect(customer.getByRole('cell',{name:/Mercadería A/})).toBeVisible();
     await expect(customer.getByRole('cell',{name:/Mercadería B/})).toHaveCount(0);
-    await expect(customer.getByText('Edición e importación',{exact:true})).toBeVisible();
+    await expect(customer.getByRole('button',{name:'Nuevo producto',exact:true})).toBeVisible();
     await customer.getByRole('textbox',{name:'Buscar productos'}).fill('SKU-B');
     await expect(customer.getByText('Sin productos para esta búsqueda.')).toBeVisible();
     const simulateUnavailable = '**/api/customer-data/inventory/products?*';

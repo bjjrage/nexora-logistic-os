@@ -66,13 +66,21 @@ const pageSize = 25;
 
 export default function CustomerOrders({ revision }: { revision: number }) {
   const [page, setPage] = useState(0);
+  const [search,setSearch] = useState(''), [status,setStatus] = useState('');
+  const query = new URLSearchParams({q:search,status,limit:String(pageSize),offset:String(page*pageSize)});
   const [openOrder, setOpenOrder] = useState<string>();
-  const result = usePortalRead<CustomerPage<CustomerOrder>>(`/orders/read?limit=${pageSize}&offset=${page * pageSize}`, revision);
+  const result = usePortalRead<CustomerPage<CustomerOrder>>('/orders/read?' + query, revision);
 
   return <section className="card" aria-labelledby="customer-orders-title" aria-busy={result.status === 'loading'}>
     <div className="card-header">
       <h2 id="customer-orders-title">Pedidos logísticos</h2>
       {result.status === 'ready' && <span className="badge badge-neutral">{result.data.total}</span>}
+    </div>
+    <div className="customer-table-tools">
+      <div className="search-field"><input aria-label="Buscar pedidos" maxLength={200} placeholder="Pedido, destinatario o destino" value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}} /></div>
+      <select aria-label="Estado del pedido" value={status} onChange={e=>{setStatus(e.target.value);setPage(0);}}>
+        <option value="">Todos los estados</option>{['DRAFT','RESERVED','PARTIALLY_LOADED','LOADED','IN_TRANSIT','PARTIAL','DELIVERED','CANCELLED','EXCEPTION'].map(s=><option key={s} value={s}>{customerState(s)}</option>)}
+      </select>
     </div>
     {result.status === 'loading' && <p className="muted" role="status">Consultando pedidos…</p>}
     {result.status === 'error' && <p className="notice error" role="alert">{result.message}</p>}
