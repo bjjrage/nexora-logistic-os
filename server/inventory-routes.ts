@@ -50,6 +50,8 @@ export function installInventoryRoutes(app: Express, store: Database, auth: Inve
   app.post('/api/orders/import/xlsx',async(req,res)=>{const actor=await auth(req);authorize(actor as Actor,['ADMIN','OPERATIONS']);res.json(parseOrdersXlsx(req.body));});
   app.get('/api/inventory/products',async(req,res)=>res.json(await inventory.catalogPage(await actorForInventory(auth,req),req.query)));
   app.get('/api/inventory/stock',async(req,res)=>res.json(await inventory.stockPage(await actorForInventory(auth,req),req.query)));
+  app.get('/api/inventory/sellable',async(req,res)=>res.json(await inventory.sellableStock(await actorForInventory(auth,req),req.query)));
+  app.get('/api/inventory/catalog/changes',async(req,res)=>res.json(await inventory.catalogChanges(await actorForInventory(auth,req),req.query)));
   app.get('/api/inventory/locations/stock',async(req,res)=>res.json(await inventory.locationStockPage(await actorForInventory(auth,req),req.query)));
   app.get('/api/inventory/movements',async(req,res)=>res.json(await inventory.movementsPage(await actorForInventory(auth,req),req.query)));
   app.get('/api/inventory/movements/export.csv',async(req,res)=>{

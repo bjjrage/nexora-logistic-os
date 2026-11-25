@@ -55,13 +55,20 @@
 .merchant-editor fieldset { min-width:0; padding:0; border:0; }
 .merchant-fields { display:flex; flex-wrap:wrap; align-items:end; gap:12px; }
 .merchant-fields label { display:grid; flex:1 1 160px; min-width:0; gap:5px; }
-.merchant-fields input,.customer-table-tools select { max-width:100%; min-width:0; padding:9px; border:1px solid var(--line); border-radius:8px; background:white; color:var(--navy); font:inherit; }
+.merchant-fields input,.merchant-fields textarea,.merchant-fields select,.customer-table-tools select { max-width:100%; min-width:0; padding:9px; border:1px solid var(--line); border-radius:8px; background:white; color:var(--navy); font:inherit; }
+.merchant-fields textarea { resize:vertical; }
+@media(min-width:761px) {
+  .merchant-catalog .customer-table-tools > select { width:auto; }
+}
 .merchant-editor .heading-actions { margin-top:14px; flex-wrap:wrap; }
+.merchant-variant-heading > th { color:var(--navy); background:#f7f9fc; font-size:14px; font-weight:600; padding:8px 9px; text-transform:none; letter-spacing:normal; white-space:normal; overflow-wrap:anywhere; border-bottom-color:var(--line); }
 .customer-workspace .customer-tabs { flex-wrap:wrap; }
 @media(max-width:650px) {
   .merchant-catalog > .table-wrap > table,.merchant-catalog > .table-wrap tbody { display:block; width:100%; min-width:0; }
   .merchant-catalog > .table-wrap thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
   .merchant-catalog > .table-wrap tr { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:4px 12px; border-bottom:1px solid var(--line); padding:12px 0; }
+  .merchant-catalog > .table-wrap .merchant-variant-heading { padding:0; }
+  .merchant-variant-heading > th { grid-column:1 / -1; border:0; }
   .merchant-catalog > .table-wrap td { border:0; padding:3px 0; white-space:normal; overflow-wrap:anywhere; }
   .merchant-catalog > .table-wrap td:first-child { grid-column:1; grid-row:1; }
   .merchant-catalog > .table-wrap td:nth-child(4) { grid-column:2; grid-row:1; }

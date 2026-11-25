@@ -3,7 +3,8 @@ import { customerData } from '../api';
 import { Search } from 'lucide-react';
 import { usePortalRead, type CustomerPage } from './customer-data';
 
-import MerchantEditor, { type EditorAction, type MerchantProduct } from './MerchantEditor';
+import HelpTip from '../HelpTip';
+import MerchantEditor, { formatMerchantPrice, type EditorAction, type MerchantProduct } from './MerchantEditor';
 
 const pageSize = 25;
 
@@ -16,10 +17,21 @@ export default function CustomerProducts({ revision, own = false, refresh }: { r
   function open(next: EditorAction) { setNotice(''); setAction(next); }
   const query = new URLSearchParams({ q: search.trim(), ...(own ? {own:filter || 'all'} : {active:filter}), limit: String(pageSize), offset: String(page * pageSize) });
   const result = usePortalRead<CustomerPage<MerchantProduct>>('/inventory/products?' + query, revision);
+  const groups = new Map<string, MerchantProduct[]>();
+  if (result.status === 'ready') {
+    for (const product of result.data.items) {
+      const key = !own && product.variantGroup ? 'group:' + product.variantGroup.toLowerCase() : product.id;
+      const products = groups.get(key);
+      if (products) products.push(product);
+      else groups.set(key, [product]);
+    }
+  }
 
   return <section className="card merchant-catalog" aria-labelledby="customer-catalog-title" aria-busy={result.status === 'loading'}>
     <div className="card-header">
-      <h2 id="customer-catalog-title">{own ? 'Depósito propio' : 'Catálogo'}</h2>
+      <div className="help-label"><h2 id="customer-catalog-title">{own ? 'Depósito propio' : 'Catálogo'}</h2>
+        {!own && <HelpTip label="Vendible NEXORA">Unidades disponibles de SKU activos en custodia NEXORA. Excluye reservas, cuarentena, tránsito y depósito propio.</HelpTip>}
+      </div>
       {result.status === 'ready' && <span className="badge badge-neutral">{result.data.total}</span>}
     </div>
     <div className="customer-table-tools">
@@ -44,16 +56,25 @@ export default function CustomerProducts({ revision, own = false, refresh }: { r
     {result.status === 'ready' && <>
       {result.data.items.length ? <div className="table-wrap">
         <table>
-          <thead><tr><th>Producto</th><th>{own ? 'Cantidad' : 'Código de barras'}</th><th>Unidad</th><th>Estado</th><th>Acciones</th></tr></thead>
-          <tbody>{result.data.items.map(product => <tr key={product.id}>
-            <td><strong>{product.name}</strong><small>{product.sku}</small></td>
-            <td data-label={own ? "Cantidad" : "Código de barras"}>{own ? product.ownQuantity : product.barcode || '—'}</td>
-            <td data-label="Unidad">{product.unit}</td>
-            <td><span className={'badge ' + (product.active ? 'badge-success' : 'badge-neutral')}>{product.active ? 'Activo' : 'Inactivo'}</span></td>
-            <td><div className="heading-actions"><button className="text-button" disabled={!product.active} onClick={() => open({mode:'manual',product})}>Editar</button>
-              {!own && product.active && <button className="text-button" onClick={() => open({mode:'manual',product,stock:true})}>Cargar stock</button>}
-              {own && <button className="text-button" onClick={() => open({mode:'remove',product})}>Eliminar</button>}</div></td>
-          </tr>)}</tbody>
+          <thead><tr><th>Producto</th><th>{own ? 'Cantidad' : 'Precio'}</th><th>{own ? 'Unidad' : 'Vendible NEXORA'}</th><th>Estado</th><th>Acciones</th></tr></thead>
+          {Array.from(groups, ([key, products]) => {
+            const first = products[0];
+            const group = !own && first.variantGroup;
+            const sharedName = products.length > 1 && products.every(product => product.name === first.name);
+            return <tbody key={key}>
+              {group && <tr className="merchant-variant-heading"><th scope="rowgroup" colSpan={5}>{sharedName ? first.name : group}</th></tr>}
+              {products.map(product => <tr key={product.id}>
+                <td><strong>{group ? product.variant ?? product.name : product.name}</strong>
+                  <small>{product.sku}{!own && product.barcode && product.barcode !== product.sku ? ' · ' + product.barcode : ''}</small></td>
+                <td data-label={own ? 'Cantidad' : 'Precio'}>{own ? product.ownQuantity : formatMerchantPrice(product.pricePyg)}</td>
+                <td data-label={own ? 'Unidad' : 'Vendible NEXORA'}>{own ? product.unit : product.nexoraSellable ?? '—'}</td>
+                <td><span className={'badge ' + (product.active ? 'badge-success' : 'badge-neutral')}>{product.active ? 'Activo' : 'Inactivo'}</span></td>
+                <td><div className="heading-actions"><button className="text-button" disabled={own && !product.active} onClick={() => open({mode:'manual',product})}>Editar</button>
+                  {!own && product.active && <button className="text-button" onClick={() => open({mode:'manual',product,stock:true})}>Cargar stock</button>}
+                  {own && <button className="text-button" onClick={() => open({mode:'remove',product})}>Eliminar</button>}</div></td>
+              </tr>)}
+            </tbody>;
+          })}
         </table>
       </div> : <p className="empty-state">{search.trim() || filter ? 'Sin productos para esta búsqueda.' : own ? 'Tu depósito propio está vacío.' : 'Sin productos en el catálogo.'}</p>}
       {(page > 0 || result.data.total > pageSize) && <nav className="pagination" aria-label="Páginas de productos">

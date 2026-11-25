@@ -14,6 +14,16 @@ type ItemInput = { productId: string; quantity: number; serials?: string[] };
 const now = () => new Date().toISOString();
 const uuid = z.uuid();
 const nonEmpty = z.string().trim().min(1).max(500);
+const availableLocation = "l.active=1 AND l.kind<>'QUARANTINE'";
+const availableUnits = `u.status='AVAILABLE' AND ${availableLocation}`;
+const availableBalances = `b.status='AVAILABLE' AND b.order_id='' AND b.quantity>0 AND ${availableLocation}`;
+const sellableQuantity = `CASE WHEN p.active=0 THEN 0 WHEN p.tracking='SERIAL' THEN (
+    SELECT COUNT(*) FROM inventory_units u JOIN inventory_locations l ON l.id=u.location_id AND l.org_id=u.org_id
+    WHERE u.org_id=p.org_id AND u.client_id=p.client_id AND u.product_id=p.id AND ${availableUnits}
+  ) ELSE (
+    SELECT COALESCE(SUM(b.quantity),0) FROM inventory_balances b JOIN inventory_locations l ON l.id=b.location_id AND l.org_id=b.org_id
+    WHERE b.org_id=p.org_id AND b.client_id=p.client_id AND b.product_id=p.id AND ${availableBalances}
+  ) END`;
 const positive = z.number().int().positive().max(200);
 const orderDateInput = z.union([z.iso.date(), z.iso.datetime({ offset: true })]).transform(value => value.slice(0, 10));
 const quantityInput = z.object({ productId: uuid, quantity: positive, serials: z.array(nonEmpty).max(200).optional() });
@@ -248,7 +258,8 @@ export class Inventory {
       await this.client(actor, b.clientId);
       const id = randomUUID(), time = now();
       await verifyProductCodes(this.store,actor.orgId,b.clientId,id,b.sku,b.barcode??null);
-      await this.store.run('INSERT INTO inventory_products VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?)', id, actor.orgId, b.clientId, b.sku, b.barcode ?? null, b.name, b.tracking, b.unit, b.weightGrams, b.volumeCm3, time, time);
+      await this.store.run(`INSERT INTO inventory_products(id,org_id,client_id,sku,barcode,name,tracking,unit,weight_grams,volume_cm3,active,created_at,updated_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?)`, id, actor.orgId, b.clientId, b.sku, b.barcode ?? null, b.name, b.tracking, b.unit, b.weightGrams, b.volumeCm3, time, time);
       return { id, clientId: b.clientId, sku: b.sku, barcode: b.barcode ?? null, name: b.name, tracking: b.tracking, unit: b.unit, weightGrams: b.weightGrams, volumeCm3: b.volumeCm3, active: true };
     }, ['ADMIN', 'OPERATIONS']);
   }
@@ -718,9 +729,10 @@ export class Inventory {
       const shortages: Array<{productId:string;sku:string;name:string;requested:number;available:number;missing:number}> = [];
       for (const line of lines) {
         const product = await this.product(actor, line.product_id, order.client_id);
+        ensure(product.active, 'INVALID_TRANSITION', `El producto ${product.sku} está archivado.`);
         if (product.tracking === 'SERIAL') {
-      const available = await this.store.all(`SELECT u.* FROM inventory_units u JOIN inventory_locations l ON l.id=u.location_id AND l.org_id=u.org_id
-            WHERE u.org_id=? AND u.client_id=? AND u.product_id=? AND u.status='AVAILABLE' AND l.active=1 AND l.kind<>'QUARANTINE' ${b.locationId ? 'AND u.location_id=?' : ''}
+          const available = await this.store.all(`SELECT u.* FROM inventory_units u JOIN inventory_locations l ON l.id=u.location_id AND l.org_id=u.org_id
+            WHERE u.org_id=? AND u.client_id=? AND u.product_id=? AND ${availableUnits} ${b.locationId ? 'AND u.location_id=?' : ''}
             ORDER BY u.created_at,u.id LIMIT ?`, ...(b.locationId ? [actor.orgId, order.client_id, product.id, b.locationId, line.quantity] : [actor.orgId, order.client_id, product.id, line.quantity]));
           if (available.length < line.quantity) {
             shortages.push({productId:product.id,sku:product.sku,name:product.name,requested:Number(line.quantity),available:available.length,missing:Number(line.quantity)-available.length});
@@ -730,7 +742,7 @@ export class Inventory {
         } else {
           let remaining = line.quantity;
           const balances = await this.store.all(`SELECT b.* FROM inventory_balances b JOIN inventory_locations l ON l.id=b.location_id AND l.org_id=b.org_id
-          WHERE b.org_id=? AND b.client_id=? AND b.product_id=? AND b.status='AVAILABLE' AND b.order_id='' AND l.active=1 AND l.kind<>'QUARANTINE' AND b.quantity>0 ${b.locationId ? 'AND b.location_id=?' : ''}
+          WHERE b.org_id=? AND b.client_id=? AND b.product_id=? AND ${availableBalances} ${b.locationId ? 'AND b.location_id=?' : ''}
             ORDER BY l.kind,l.code,b.id`, ...(b.locationId ? [actor.orgId, order.client_id, product.id, b.locationId] : [actor.orgId, order.client_id, product.id]));
           for (const balance of balances) {
             const take = Math.min(remaining, Number(balance.quantity));
@@ -1006,18 +1018,58 @@ export class Inventory {
     const clientId=actor.role==='CUSTOMER'?actor.clientId:page.clientId;
     ensure(actor.role!=='CUSTOMER'||clientId,'FORBIDDEN','Sesión sin cliente.',403);
     const filters=['p.org_id=?'],args:any[]=[actor.orgId];if(clientId){filters.push('p.client_id=?');args.push(clientId);}
-    if(page.q){filters.push('(lower(p.sku) LIKE ? OR lower(p.name) LIKE ? OR lower(p.barcode) LIKE ?)');args.push(...Array(3).fill('%'+page.q.toLowerCase()+'%'));}
+    if(page.q){filters.push('(lower(p.sku) LIKE ? OR lower(p.name) LIKE ? OR lower(p.barcode) LIKE ? OR lower(p.variant_group) LIKE ? OR lower(p.variant) LIKE ?)');args.push(...Array(5).fill('%'+page.q.toLowerCase()+'%'));}
     const customer = actor.role === 'CUSTOMER';
     if (page.active) { filters.push('p.active=?'); args.push(Number(page.active)); }
     if (customer && page.own) {
       filters.push({all:'s.quantity IS NOT NULL', positive:'s.quantity>0', zero:'s.quantity=0'}[page.own]);
     }
     const join = customer ? 'LEFT JOIN merchant_stock s ON s.product_id=p.id AND s.client_id=p.client_id AND s.org_id=p.org_id' : '';
-    const fields = customer ? 'p.*,s.quantity AS own_quantity,s.revision AS own_revision' : 'p.*';
+    const fields = customer
+      ? `p.*,s.quantity AS own_quantity,s.revision AS own_revision${page.own ? '' : `,${sellableQuantity} AS nexora_sellable`}`
+      : 'p.*';
     const from=`FROM inventory_products p ${join} WHERE ${filters.join(' AND ')}`;
     const total=Number((await this.store.one(`SELECT COUNT(*) AS n ${from}`,...args))?.n??0);
     const rows=await this.store.all(`SELECT ${fields} ${from} ORDER BY p.name,p.id LIMIT ? OFFSET ?`,...args,page.limit,page.offset);
-    return {items:rows.map((row):Row=>({...camel(row),active:Boolean(row.active)})),total,limit:page.limit,offset:page.offset};
+    return {items:rows.map((row):Row=>({...camel(row),active:Boolean(row.active),
+      ...(row.nexora_sellable != null ? {nexoraSellable:Number(row.nexora_sellable)} : {})})),total,limit:page.limit,offset:page.offset};
+  }
+
+  async sellableStock(actor: InventoryActor, input: unknown) {
+    const {sku, clientId: requestedClient} = z.object({sku: nonEmpty.max(100), clientId: uuid.optional()}).strict().parse(input);
+    const clientId = requestedClient ?? (actor.role === 'CUSTOMER' ? actor.clientId : undefined);
+    this.readAccess(actor);
+    ensure(clientId, 'VALIDATION_ERROR', 'Indicá el comercio.', 400);
+    const client = await this.client(actor, clientId, true);
+    ensure(!client.archived_at, 'NOT_FOUND', 'Comercio no disponible.', 404);
+    const matches = await this.store.all(`SELECT p.id,p.sku,p.active,p.price_pyg,${sellableQuantity} AS sellable
+      FROM inventory_products p WHERE p.org_id=? AND p.client_id=? AND lower(p.sku)=lower(?) LIMIT 2`, actor.orgId, clientId, sku);
+    ensure(matches.length > 0, 'NOT_FOUND', 'SKU no encontrado.', 404);
+    ensure(matches.length === 1, 'VALIDATION_ERROR', 'El SKU coincide con más de un producto.', 409);
+    const product = matches[0];
+    return { productId:product.id, sku:product.sku, active:Boolean(product.active), pricePyg:product.price_pyg,
+      source:'NEXORA', sellable:Number(product.sellable) };
+  }
+
+  async catalogChanges(actor: InventoryActor, input: unknown) {
+    this.allow(actor, ['ADMIN','OPERATIONS']);
+    const {clientId, after, limit} = z.object({
+      clientId: uuid,
+      after: z.string().regex(/^(0|[1-9]\d{0,18})$/).refine(value => value.length < 19 || value <= '9223372036854775807').default('0'),
+      limit: z.coerce.number().int().min(1).max(200).default(50),
+    }).strict().parse(input);
+    const client = await this.client(actor, clientId);
+    ensure(!client.archived_at, 'NOT_FOUND', 'Comercio no disponible.', 404);
+    const rows = await this.store.all(`SELECT CAST(c.version AS TEXT) AS version,c.product_id,c.sku,c.previous_sku,c.operation,
+      c.name,c.variant_group,c.variant,c.description,c.sale_terms FROM catalog_changes c
+      WHERE c.org_id=? AND c.client_id=? AND c.version>CAST(? AS BIGINT)
+      ORDER BY c.version LIMIT ?`, actor.orgId, clientId, after, limit + 1);
+    const items = rows.slice(0, limit).map(row => ({
+      version:row.version, productId:row.product_id, sku:row.sku, previousSku:row.previous_sku, operation:row.operation,
+      ...(row.operation === 'UPSERT' ? {document:{name:row.name, variantGroup:row.variant_group, variant:row.variant,
+        description:row.description, saleTerms:row.sale_terms}} : {}),
+    }));
+    return { clientId, items, nextAfter:items.at(-1)?.version ?? after, hasMore:rows.length > limit };
   }
   async lookupCode(actor:InventoryActor,input:unknown):Promise<{product:Row|null;unit:Row|null}>{
     this.readAccess(actor);const body=z.object({clientId:z.uuid(),code:z.string().trim().min(1).max(200)}).parse(input);await this.client(actor,body.clientId,true);
@@ -1137,8 +1189,7 @@ export class Inventory {
   private async orderView(actor: InventoryActor, order: Row) {
     const [lines, parcels] = await Promise.all([
       this.store.all(`SELECT l.*,p.sku,p.name,p.unit,p.tracking,
-        CASE WHEN p.tracking='SERIAL' THEN (SELECT COUNT(*) FROM inventory_units u JOIN inventory_locations loc ON loc.id=u.location_id AND loc.org_id=u.org_id WHERE u.org_id=l.org_id AND u.client_id=p.client_id AND u.product_id=l.product_id AND u.status='AVAILABLE' AND loc.active=1 AND loc.kind<>'QUARANTINE')
-        ELSE (SELECT COALESCE(SUM(b.quantity),0) FROM inventory_balances b JOIN inventory_locations loc ON loc.id=b.location_id AND loc.org_id=b.org_id WHERE b.org_id=l.org_id AND b.client_id=p.client_id AND b.product_id=l.product_id AND b.status='AVAILABLE' AND b.order_id='' AND b.quantity>0 AND loc.active=1 AND loc.kind<>'QUARANTINE') END AS available_quantity
+        ${sellableQuantity} AS available_quantity
         FROM inventory_order_lines l JOIN inventory_products p ON p.id=l.product_id AND p.org_id=l.org_id WHERE l.order_id=? AND l.org_id=? ORDER BY l.id`, order.id, actor.orgId),
       this.store.all(`SELECT p.id,p.code,op.product_id,op.serial_id,op.state,q.provider_result,q.evidence_state,qp.kind,e.sha256,EXISTS(SELECT 1 FROM test_delivery_proofs t WHERE t.org_id=op.org_id AND t.parcel_id=op.parcel_id) AS test_without_photo
         FROM inventory_order_parcels op JOIN parcels p ON p.id=op.parcel_id AND p.org_id=op.org_id
