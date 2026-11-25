@@ -39,10 +39,12 @@ async function downloadCsv(page:Page,label:string) {
 }
 
 test('Clientes → Depósito habilita, suspende y reactiva un portal de consulta y exportación aislado',async({page,browser})=>{
+  test.setTimeout(150000);
   const store=new Store(':memory:'),server=createApp(store).listen(0,'127.0.0.1');
   await new Promise<void>(resolve=>server.once('listening',resolve));
   const origin='http://127.0.0.1:'+(server.address() as {port:number}).port;
   const customerContext=await browser.newContext(),customer=await customerContext.newPage();
+  const otherContext=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true}),other=await otherContext.newPage();
   const errors:string[]=[];
   page.on('pageerror',error=>errors.push(error.message));customer.on('pageerror',error=>errors.push(error.message));
   try {
@@ -55,11 +57,13 @@ test('Clientes → Depósito habilita, suspende y reactiva un portal de consulta
     const location=(await send('/api/inventory/locations',{code:'CENTRAL-QA',name:'Depósito Central',kind:'DEPOT'})).id;
     const north=(await send('/api/inventory/locations',{code:'NORTE-QA',name:'Depósito Norte',kind:'DEPOT'})).id;
     const privateLocation=(await send('/api/inventory/locations',{code:'PRIVADO-QA',name:'Depósito exclusivo B',kind:'DEPOT'})).id;
+    let orderAId='';
     for(const [clientId,letter] of [[a,'A'],[b,'B']]){
       const product=(await send('/api/inventory/products',{clientId,sku:'SKU-'+letter,name:'Mercadería '+letter,tracking:'QUANTITY'})).id;
       await send('/api/inventory/receipts',{clientId,productId:product,locationId:location,quantity:5,reference:'INGRESO-'+letter});
       await send('/api/inventory/receipts',{clientId,productId:product,locationId:letter==='A'?north:privateLocation,quantity:3,reference:'OTRO-INGRESO-'+letter});
-      await send('/api/orders',{clientId,externalId:'PEDIDO-'+letter,orderDate:'2026-11-05',destination:'Destino '+letter,recipientName:'Receptor '+letter,lines:[{productId:product,quantity:1}]});
+      const order=await send('/api/orders',{clientId,externalId:'PEDIDO-'+letter,orderDate:'2026-11-05',destination:'Destino '+letter,recipientName:'Receptor '+letter,lines:[{productId:product,quantity:1}]});
+      if(letter==='A')orderAId=order.id;
     }
     await send('/api/customer-access',{clientId:b,name:'Persona B',username:'persona-b',password:'Portal-QA-B-2026!'});
     await page.goto(origin);
@@ -125,7 +129,62 @@ test('Clientes → Depósito habilita, suspende y reactiva un portal de consulta
     await expect(customerLocations.getByRole('article',{name:'Depósito Central',exact:true})).toContainText('5');
     await expect(customerLocations.getByRole('article',{name:'Depósito Norte',exact:true})).toContainText('3');
     await expect(customer.getByText('Depósito exclusivo B',{exact:true})).toHaveCount(0);
-    await expect(customer.getByRole('navigation',{name:'Navegación del cliente',exact:true})).toBeVisible();
+    const desktopNav=customer.getByRole('navigation',{name:'Navegación del cliente',exact:true});
+    await expect(desktopNav.getByRole('link')).toHaveText(['Inicio','Productos','Inventario','Conversaciones','Mi bot','Ventas/Pedidos','Configuración']);
+
+    await other.goto(origin+'/portal/#productos');
+    await other.getByLabel('Usuario',{exact:true}).fill('persona-b');
+    await other.getByLabel('Contraseña',{exact:true}).fill('Portal-QA-B-2026!');
+    await other.getByRole('button',{name:'Ingresar',exact:true}).click();
+    const mobileNav=other.getByRole('navigation',{name:'Navegación móvil',exact:true});
+    await expect(mobileNav.getByRole('link')).toHaveCount(7);
+    await expect(mobileNav.getByRole('link',{name:'Productos',exact:true})).toHaveAttribute('aria-current','page');
+    await expect(other.getByRole('cell',{name:/Mercadería B/})).toBeVisible();
+    await expect(other.getByRole('cell',{name:/Mercadería A/})).toHaveCount(0);
+    await mobileNav.getByRole('link',{name:'Inventario'}).click();
+    await expect(other.getByRole('cell',{name:/Mercadería B/}).first()).toBeVisible();
+    await expect(other.getByText('Depósito Norte',{exact:true})).toHaveCount(0);
+    await other.getByRole('link',{name:'Movimientos',exact:true}).click();
+    await expect(other.getByRole('cell',{name:'INGRESO-B',exact:true})).toBeVisible();
+    await expect(other.getByRole('cell',{name:'INGRESO-A',exact:true})).toHaveCount(0);
+    await mobileNav.getByRole('link',{name:'Ventas/Pedidos'}).click();
+    await expect(other.getByRole('heading',{name:'PEDIDO-B',exact:true})).toBeVisible();
+    await expect(other.getByRole('heading',{name:'PEDIDO-A',exact:true})).toHaveCount(0);
+
+    await desktopNav.getByRole('link',{name:'Productos',exact:true}).click();
+    await expect(customer.getByRole('cell',{name:/Mercadería A/})).toBeVisible();
+    await expect(customer.getByRole('cell',{name:/Mercadería B/})).toHaveCount(0);
+    await expect(customer.getByText('Edición e importación',{exact:true})).toBeVisible();
+    await customer.getByRole('textbox',{name:'Buscar productos'}).fill('SKU-B');
+    await expect(customer.getByText('Sin productos para esta búsqueda.')).toBeVisible();
+    const simulateUnavailable = '**/api/customer-data/inventory/products?*';
+    let failRequest: () => void = () => {};
+    const waitForFailure = new Promise<void>(resolve => { failRequest = resolve; });
+    await customer.route(simulateUnavailable, async route => {
+      await waitForFailure;
+      await route.fulfill({status:503,json:{error:{message:'Catálogo temporalmente no disponible.'}}});
+    }, {times:1});
+    await customer.getByRole('textbox',{name:'Buscar productos'}).clear();
+    await expect(customer.getByRole('status').filter({hasText:'Consultando catálogo…'})).toBeVisible();
+    failRequest();
+    await expect(customer.getByRole('alert').filter({hasText:'Catálogo temporalmente no disponible.'})).toBeVisible();
+    await expect(customer.getByText('Sin productos en el catálogo.')).toHaveCount(0);
+    await customer.getByRole('button',{name:'Actualizar'}).click();
+    await expect(customer.getByRole('cell',{name:/Mercadería A/})).toBeVisible();
+    await customer.screenshot({path:'.local/nx01-productos-escritorio.png',fullPage:true});
+
+    for(const [label,subheading,file] of [
+      ['Conversaciones','Bandeja','conversaciones'],
+      ['Mi bot','Estado del bot','mi-bot'],
+      ['Configuración','Mi acceso','configuracion'],
+    ]){
+      await mobileNav.getByRole('link',{name:label}).click();
+      await expect(other.getByRole('heading',{name:subheading,exact:true})).toBeVisible();
+      await expect(other.getByText('Pendiente',{exact:true})).toBeVisible();
+      expect(await other.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      await other.screenshot({path:'.local/nx01-'+file+'-movil.png',fullPage:true});
+    }
+    await desktopNav.getByRole('link',{name:'Inicio',exact:true}).click();
     const metrics=customer.getByRole('region',{name:'Resumen de cuenta',exact:true}).getByRole('button');
     await expect(metrics).toHaveCount(5);
     for(const [index,metric] of (await metrics.all()).entries()){
@@ -141,11 +200,12 @@ test('Clientes → Depósito habilita, suspende y reactiva un portal de consulta
     const stockTable=customer.getByRole('table');
     await expect(stockTable.getByRole('cell').filter({hasText:'Depósito Norte'})).toBeVisible();
     await expect(stockTable.getByRole('cell').filter({hasText:'Depósito Central'})).toHaveCount(0);
+    await customer.screenshot({path:'.local/nx01-inventario-escritorio.png',fullPage:true});
     const northernCsv=await downloadCsv(customer,'Exportar inventario');
     expect(northernCsv).toContain('Depósito Norte');expect(northernCsv).not.toContain('Depósito Central');
     await customer.getByRole('button',{name:'Quitar filtro de depósito',exact:true}).click();
     await expect(stockTable.getByRole('cell').filter({hasText:'Depósito Central'})).toBeVisible();
-    const filtered=customer.waitForResponse(response=>new URL(response.url()).pathname==='/api/inventory/stock'&&new URL(response.url()).searchParams.get('status')==='AVAILABLE');
+    const filtered=customer.waitForResponse(response=>new URL(response.url()).pathname==='/api/customer-data/inventory/stock'&&new URL(response.url()).searchParams.get('status')==='AVAILABLE');
     await customer.getByRole('button',{name:'Ver stock disponible',exact:true}).click();
     expect((await filtered).status()).toBe(200);
     await expect(customer.getByRole('cell',{name:'Disponible',exact:true})).toHaveCount(2);
@@ -153,12 +213,36 @@ test('Clientes → Depósito habilita, suspende y reactiva un portal de consulta
     await expect(customer.getByText('Mercadería B',{exact:true})).toHaveCount(0);
     const inventory=await downloadCsv(customer,'Exportar inventario');
     expect(inventory).toContain('SKU-A');expect(inventory).not.toContain('SKU-B');
-    await customer.getByRole('button',{name:'Pedidos',exact:true}).click();
+    // The isolated database already drives the order and parcel. Attach a synthetic photo
+    // to exercise the existing delivery evidence route without a live provider.
+    const reserved=await send('/api/orders/'+orderAId+'/reserve',{locationId:location});
+    const parcelId=reserved.parcels[0].id;
+    const photo='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=';
+    const {id:evidenceId}=await send('/api/evidence',{parcelId,filename:'foto-qa.png',mimeType:'image/png',dataBase64:photo});
+    const parcel=await store.one('SELECT org_id,shipment_id FROM parcels WHERE id=?',parcelId);
+    expect(parcel).toBeTruthy();
+    await store.run('INSERT INTO quad_proofs(id,org_id,parcel_id,kind,evidence_id,source_hash,created_at) VALUES(?,?,?,?,?,?,?)',
+      randomUUID(),parcel!.org_id,parcelId,'PHOTO',evidenceId,'evidencia-sintetica-nx01',new Date().toISOString());
+    const proofPath='/api/customer-data/quadminds/shipments/'+parcel!.shipment_id+'/proofs';
+    const photoPath='/api/customer-data/customer-evidence/'+evidenceId;
+    expect((await other.request.get(origin+proofPath)).status()).toBe(404);
+    expect((await other.request.get(origin+photoPath)).status()).toBe(404);
+
+    await customer.getByRole('link',{name:'Ventas/Pedidos',exact:true}).click();
     await expect(customer.getByRole('heading',{name:'PEDIDO-A',exact:true})).toBeVisible();
+    await customer.getByRole('button',{name:'Ver comprobantes de entrega'}).click();
+    const photoLink=customer.getByRole('link',{name:'Ver foto',exact:true});
+    await expect(photoLink).toHaveAttribute('href',photoPath);
+    const image=await customer.request.get(origin+photoPath);
+    expect(image.status()).toBe(200);
+    expect(image.headers()['content-type']).toBe('image/png');
+    expect((await image.body()).toString('base64')).toBe(photo);
+    await customer.screenshot({path:'.local/nx01-pedidos-escritorio.png',fullPage:true});
     await expect(customer.getByText('PEDIDO-B',{exact:true})).toHaveCount(0);
     const orders=await downloadCsv(customer,'Exportar pedidos');
     expect(orders).toContain('PEDIDO-A');expect(orders).not.toContain('PEDIDO-B');
-    await customer.getByRole('button',{name:'Movimientos',exact:true}).click();
+    await customer.getByRole('link',{name:'Inventario',exact:true}).click();
+    await customer.getByRole('link',{name:'Movimientos',exact:true}).click();
     await expect(customer.getByRole('cell',{name:'INGRESO-A',exact:true})).toBeVisible();
     const movements=await downloadCsv(customer,'Exportar movimientos');
     expect(movements).toContain('INGRESO-A');expect(movements).not.toContain('INGRESO-B');
@@ -179,15 +263,16 @@ test('Clientes → Depósito habilita, suspende y reactiva un portal de consulta
 
     await account.getByRole('button',{name:'Suspender acceso de Persona A',exact:true}).click();
     await expect(account.getByText('Suspendido',{exact:true})).toBeVisible();
-    expect((await customer.request.get(origin+'/api/orders/export.csv')).status()).toBe(401);
-    await customer.getByRole('button',{name:'Actualizar',exact:true}).click();
+    expect((await customer.request.get(origin+'/api/customer-data/orders/export.csv')).status()).toBe(401);
+    expect((await customer.request.get(origin+'/api/customer-data/inventory/products')).status()).toBe(401);
+    await customer.getByRole('link',{name:'Mi bot',exact:true}).click();
     await expect(customer.getByRole('button',{name:'Ingresar',exact:true})).toBeVisible();
     await account.getByRole('button',{name:'Reactivar acceso de Persona A',exact:true}).click();
     await expect(account.getByText('Activo',{exact:true})).toBeVisible();
     await customer.getByLabel('Usuario',{exact:true}).fill('persona-a');
     await customer.getByLabel('Contraseña',{exact:true}).fill('Portal-QA-A-2026!');
     await customer.getByRole('button',{name:'Ingresar',exact:true}).click();
-    await expect(customer.getByRole('heading',{name:'Mi mercadería',exact:true})).toBeVisible();
+    await expect(customer.getByRole('heading',{name:'Estado del bot',exact:true})).toBeVisible();
     await account.getByRole('button',{name:'Restablecer acceso',exact:true}).click();
     const recovery=account.getByLabel('Enlace privado de recuperación',{exact:true});
     await expect(recovery).toBeVisible();
@@ -205,7 +290,7 @@ test('Clientes → Depósito habilita, suspende y reactiva un portal de consulta
     await customer.screenshot({path:'.local/customer-portal-failure.png',fullPage:true}).catch(()=>{});
     throw error;
   } finally {
-    await customerContext.close();await page.goto('about:blank');
+    await Promise.all([customerContext.close(),otherContext.close()]);await page.goto('about:blank');
     const closed=new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
     server.closeAllConnections();await closed;await store.close();
   }

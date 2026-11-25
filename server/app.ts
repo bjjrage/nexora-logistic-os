@@ -28,7 +28,7 @@ import {latestParcelAssignment} from './driver-access.ts';
 import {installBillingRoutes} from './billing.ts';
 import { clientErrorKinds, reportClientError, reportServerError } from './sentry.ts';
 const customerDataPrefix = '/api/customer-data/';
-const customerRead = /^(inventory(\/(stock|locations\/stock|movements|export\.csv|movements\/export\.csv))?|orders\/(read|export\.csv)|quadminds\/shipments\/[a-f0-9-]+\/proofs|customer-evidence\/[a-f0-9-]+)$/i;
+const customerRead = /^(inventory(\/(products|stock|locations\/stock|movements|export\.csv|movements\/export\.csv))?|orders\/(read|export\.csv)|quadminds\/shipments\/[a-f0-9-]+\/proofs|customer-evidence\/[a-f0-9-]+)$/i;
 export function createApp(store: Database, tracking = new QuadMindsTracking(store), quad = new QuadOperations(store),diagnostics=new Diagnostics()) {
     const app = express(), domain = new Logistics(store);
     const traccar = new TraccarTracking(store);

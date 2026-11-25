@@ -1,24 +1,24 @@
 import {useEffect,useId,useState} from 'react';
 import {ArrowRight,Warehouse} from 'lucide-react';
-import {api} from './api';
+import {api,customerData} from './api';
 import HelpTip from './HelpTip';
 import './client-locations.css';
 
 export type ClientLocation={id:string;name:string;code:string;kind:string;address?:string|null;quantity:number;available:number;reserved:number;quarantine:number;vehicle:number};
 
-export default function ClientLocations({clientId,revision=0,onSelect}:{clientId?:string;revision?:number;onSelect?:(location:ClientLocation)=>void}) {
+export default function ClientLocations({clientId,customer=false,revision=0,onSelect}:{clientId?:string;customer?:boolean;revision?:number;onSelect?:(location:ClientLocation)=>void}) {
   const titleId=useId();
   const [items,setItems]=useState<ClientLocation[]>([]),[total,setTotal]=useState(0),[page,setPage]=useState(0),[loading,setLoading]=useState(true),[error,setError]=useState('');
   useEffect(()=>{
     const controller=new AbortController();setLoading(true);setError('');
     const query=new URLSearchParams({limit:'6',offset:String(page*6)});
-    if(clientId)query.set('clientId',clientId);
-    void api<{items:ClientLocation[];total:number}>('/api/inventory/locations/stock?'+query,{signal:controller.signal})
+    if(clientId&&!customer)query.set('clientId',clientId);
+    void api<{items:ClientLocation[];total:number}>((customer?customerData:'/api')+'/inventory/locations/stock?'+query,{signal:controller.signal})
       .then(result=>{if(!controller.signal.aborted){setItems(result.items);setTotal(result.total);}})
       .catch(caught=>{if(!controller.signal.aborted){setItems([]);setTotal(0);setError(caught instanceof Error?caught.message:'No se pudieron consultar los depósitos.');}})
       .finally(()=>{if(!controller.signal.aborted)setLoading(false);});
     return()=>controller.abort();
-  },[clientId,revision,page]);
+  },[clientId,customer,revision,page]);
   const quantity=(value:number)=>new Intl.NumberFormat('es').format(value);
   return <section className="card" aria-labelledby={titleId} aria-busy={loading}>
     <div className="card-header"><div className="help-label"><h2 id={titleId}>Depósitos y ubicaciones</h2><HelpTip label="Stock por depósito">En depósito suma disponibles, reservadas y cuarentena. En vehículo indica la ubicación de salida.</HelpTip></div><span className="badge badge-neutral">{total}</span></div>

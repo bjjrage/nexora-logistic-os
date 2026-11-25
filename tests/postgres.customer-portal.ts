@@ -32,6 +32,11 @@ test('PostgreSQL aislado: consulta y exportación del portal conservan el aislam
       }
       for(const [clientId,own,foreign] of [[a,'A','B'],[b,'B','A']]){
         const customer={...actor,role:'CUSTOMER',clientId};
+        const catalog=await inventory.catalogPage(customer,{limit:1});
+        assert.equal(catalog.total,own==='A'?2:1);
+        assert.match(catalog.items[0].sku,new RegExp('SKU-'+own));
+        assert.equal((await inventory.catalogPage(customer,{q:'SKU-'+foreign})).total,0);
+        await assert.rejects(()=>inventory.catalogPage(customer,{clientId:clientId===a?b:a}),{code:'FORBIDDEN'});
         const movements=await inventory.movementsPage(customer,{clientId:clientId===a?b:a,q:'RECEPCION-',limit:1});
         assert.equal(movements.total,1);assert.equal(movements.items[0].sku,'SKU-'+own);
         assert.equal(movements.items[0].toLocationName,'Central');

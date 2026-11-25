@@ -141,6 +141,21 @@ test('auditoría: sesiones de dos clientes quedan aisladas de las APIs internas 
   const foreignOrder = await request(f.base, `/api/orders/${f.orderB}`, { cookie: loginA.cookie });
   assert.ok(foreignOrder.status === 403 || foreignOrder.status === 404);
   assert.equal(foreignOrder.body.externalId, undefined);
+  const catalog = '/api/customer-data/inventory/products';
+  assert.equal((await request(f.base, catalog, { cookie: f.adminCookie })).status, 401);
+  for (const [cookie, own, foreign] of [[loginA.cookie, 'A', 'B'], [loginB.cookie, 'B', 'A']] as const) {
+    const ownCatalog = await request(f.base, catalog + '?limit=1', { cookie: f.adminCookie + '; ' + cookie });
+    assert.equal(ownCatalog.status, 200);
+    assert.match(ownCatalog.body.items[0].sku, new RegExp('AUDIT-' + own));
+    assert.equal(ownCatalog.body.total, own === 'A' ? 2 : 1);
+    const empty = await request(f.base, catalog + '?q=AUDIT-' + foreign, { cookie });
+    assert.equal(empty.status, 200);
+    assert.deepEqual(empty.body.items, []);
+    const forced = await request(f.base, catalog + '?clientId=' + f.clients[own === 'A' ? 1 : 0], { cookie });
+    assert.ok([403, 404].includes(forced.status));
+    assert.equal(forced.body.items, undefined);
+    assert.equal((await request(f.base, catalog, { cookie, method: 'POST', body: {} })).status, 404);
+  }
   const csvA = await request(f.base, '/api/inventory/export.csv', { cookie: loginA.cookie });
   assert.equal(csvA.status, 200);
   assert.match(csvA.body.raw, /AUDIT-A-QTY/);
