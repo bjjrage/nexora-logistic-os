@@ -9,6 +9,7 @@ import {Inventory} from '../server/inventory.ts';
 import {MerchantStock} from '../server/merchant-stock.ts';
 import {PostgresStore} from '../server/postgres.ts';
 import {ReservedDispatch} from '../server/reserved-dispatch.ts';
+import type {SalesActor} from '../server/sales-config.ts';
 import {Sales} from '../server/sales.ts';
 
 const command = () => ({commandId:randomUUID()});
@@ -27,6 +28,13 @@ async function exercise(t:TestContext,store:Database) {
   const customer:Actor={id:customerId,orgId,role:'CUSTOMER',clientId:a.id,name:'QA',driverId:null};
   let current = new Date('2026-11-25T12:00:00Z');
   const sales=new Sales(store,()=>current);
+  const checkout:SalesActor={...actor,clientId:a.id,integration:{kind:'CHECKOUT'}};
+  const paymentActor:SalesActor={...actor,clientId:a.id,integration:{kind:'PAYMENT',provider:'nx06-contract-test'}};
+  const originalPolicies=process.env.NEXORA_SALES_POLICIES;
+  t.after(()=>{if(originalPolicies===undefined) delete process.env.NEXORA_SALES_POLICIES; else process.env.NEXORA_SALES_POLICIES=originalPolicies;});
+  const setPolicy=(freightPyg:number)=>{process.env.NEXORA_SALES_POLICIES=JSON.stringify([{orgId,clientId:a.id,reservationMinutes:10,
+    zones:[{code:'QA',freightPyg}]}]);};
+  setPolicy(15000);
   const date='2026-11-25';
   const depot=await inventory.createLocation(actor,{...command(),code:'CENTRAL',name:'Central',kind:'DEPOT'});
   async function save(rows:object[]) {
@@ -38,31 +46,36 @@ async function exercise(t:TestContext,store:Database) {
   await save([{sku:'FARO',quantity:100},{sku:'PROPIO',quantity:50}]);
   const faro=await inventory.sellableStock(customer,{sku:'FARO'});
   await inventory.receive(actor,{...command(),clientId:a.id,productId:faro.productId,locationId:depot.id,quantity:1});
-  const quoteBody=(sku='FARO')=>({...command(),origin:'API',sourceRef:randomUUID(),clientId:a.id,
-    buyerName:'Comprador QA',buyerPhone:'0999000000',destination:'Dirección QA',coverageZone:'Zona QA',
-    coverageConfirmed:true,deliveryDate:date,freightPyg:15000,reservationMinutes:10,lines:[{sku,quantity:1}]});
-  const confirmation=(totalPyg:number)=>({...command(),accepted:true,confirmationRef:'Aceptación QA',totalPyg});
-  await assert.rejects(sales.quote(actor,{...quoteBody(),coverageConfirmed:false}));
-  await assert.rejects(sales.quote(actor,{...quoteBody(),reservationMinutes:undefined}));
+  const quoteBody=(sku='FARO')=>({...command(),sourceRef:randomUUID(),
+    buyerName:'Comprador QA',buyerPhone:'0999000000',destination:'Dirección QA',coverageZone:'QA',
+    deliveryDate:date,lines:[{sku,quantity:1}]});
+  const confirmation=(totalPyg:number,confirmationRef=randomUUID())=>({...command(),accepted:true,confirmationRef,totalPyg});
+  await assert.rejects(sales.quote(checkout,{...quoteBody(),freightPyg:1}));
+  await assert.rejects(sales.quote(checkout,{...quoteBody(),clientId:b.id}));
   await assert.rejects(sales.quote(customer,quoteBody()),{code:'FORBIDDEN'});
-  await assert.rejects(sales.quote(actor,quoteBody('INACTIVO')),{code:'INVALID_TRANSITION'});
-  await assert.rejects(sales.quote(actor,{...quoteBody(),clientId:b.id}),{code:'NOT_FOUND'});
-  const onlyOwn=await sales.quote(actor,quoteBody('PROPIO'));
-  await assert.rejects(sales.confirm(actor,onlyOwn.id,confirmation(onlyOwn.totalPyg)),{code:'INSUFFICIENT_STOCK'});
-  assert.equal((await sales.get(actor,onlyOwn.id)).orderId,null);
+  await assert.rejects(sales.quote(actor,quoteBody()),{code:'FORBIDDEN'});
+  await assert.rejects(sales.quote(checkout,quoteBody('INACTIVO')),{code:'INVALID_TRANSITION'});
+  await assert.rejects(sales.quote(checkout,quoteBody('PROPIO')),{code:'INSUFFICIENT_STOCK'});
+  await assert.rejects(sales.quote(checkout,{...quoteBody(),coverageZone:'UNKNOWN'}),{code:'INVALID_TRANSITION'});
+  assert.throws(()=>sales.coverage({...checkout,clientId:b.id},{zone:'QA'}),{code:'INVALID_TRANSITION'});
+  const staleFreight=await sales.quote(checkout,quoteBody());
+  setPolicy(16000);
+  await assert.rejects(sales.confirm(checkout,staleFreight.id,confirmation(staleFreight.totalPyg)),{code:'VERSION_CONFLICT'});
+  setPolicy(15000);
 
   const quoteA=quoteBody();
-  const first=await sales.quote(actor,quoteA);
-  assert.equal((await sales.quote(actor,quoteA)).id,first.id);
-  const second=await sales.quote(actor,quoteBody());
+  const first=await sales.quote(checkout,quoteA);
+  assert.equal((await sales.quote(checkout,quoteA)).id,first.id);
+  const second=await sales.quote(checkout,quoteBody());
   assert.equal(first.totalPyg,115000);
-  const results=await Promise.allSettled([first,second].map(sale=>sales.confirm(actor,sale.id,confirmation(sale.totalPyg))));
+  const acceptance=[first,second].map(sale=>confirmation(sale.totalPyg));
+  const results=await Promise.allSettled([first,second].map((sale,index)=>sales.confirm(checkout,sale.id,acceptance[index])));
   const wins=results.flatMap(result=>result.status==='fulfilled'?[result.value]:[]);
   assert.equal(wins.length,1);
   const loser=results.find(result=>result.status==='rejected');
   assert.equal(loser?.reason.code,'INSUFFICIENT_STOCK');
   const sale=wins[0];
-  assert.equal((await sales.confirm(actor,sale.id,confirmation(sale.totalPyg))).orderId,sale.orderId);
+  assert.equal((await sales.confirm(checkout,sale.id,acceptance[results.findIndex(result=>result.status==='fulfilled')])).orderId,sale.orderId);
   assert.equal(Number((await store.one('SELECT COUNT(*) AS n FROM inventory_orders WHERE org_id=?',orgId))!.n),1);
   assert.equal((await inventory.sellableStock(customer,{sku:'FARO'})).sellable,0);
   assert.equal((await dispatch.queue(actor,date)).orders.some(item=>item.id===sale.orderId),false);
@@ -76,32 +89,37 @@ async function exercise(t:TestContext,store:Database) {
   assert.equal((await sales.list({...customer,clientId:b.id},{})).items.length,0);
   assert.equal('paymentReference' in await sales.get(customer,sale.id),false);
 
-  const payment={...command(),reference:'REF-QA-1',source:'Extracto QA',amountPyg:115000};
+  const payment={...command(),reference:'REF-QA-1',currency:'PYG',amountPyg:115000};
+  await assert.rejects(sales.verifyPayment(checkout,sale.id,payment),{code:'FORBIDDEN'});
+  await assert.rejects(sales.verifyPayment(actor,sale.id,payment),{code:'FORBIDDEN'});
+  await assert.rejects(sales.verifyPayment({...paymentActor,clientId:b.id},sale.id,payment),{code:'NOT_FOUND'});
   await assert.rejects(sales.verifyPayment(customer,sale.id,payment),{code:'FORBIDDEN'});
-  await assert.rejects(sales.verifyPayment(actor,sale.id,{...payment,amountPyg:100000}),{code:'VALIDATION_ERROR'});
-  assert.equal((await sales.verifyPayment(actor,sale.id,payment)).paymentState,'VERIFIED');
-  assert.equal((await sales.verifyPayment(actor,sale.id,payment)).orderId,sale.orderId);
+  await assert.rejects(sales.verifyPayment(paymentActor,sale.id,{...payment,amountPyg:100000}),{code:'VALIDATION_ERROR'});
+  assert.equal((await sales.verifyPayment(paymentActor,sale.id,payment)).paymentState,'VERIFIED');
+  assert.equal((await sales.verifyPayment(paymentActor,sale.id,payment)).orderId,sale.orderId);
   assert.equal((await dispatch.queue(actor,date)).orders.some(item=>item.id===sale.orderId),true);
   const cancelled=await sales.cancel(actor,sale.id,{...command(),reason:'Cancelación QA antes de carga'});
   assert.deepEqual([cancelled.state,cancelled.paymentState,cancelled.operationalState],['CANCELLED','REFUND_PENDING','CANCELLED']);
   assert.equal((await inventory.sellableStock(customer,{sku:'FARO'})).sellable,1);
 
-  const expiryQuote=await sales.quote(actor,quoteBody());
-  await sales.confirm(actor,expiryQuote.id,confirmation(expiryQuote.totalPyg));
+  const expiryQuote=await sales.quote(checkout,quoteBody());
+  await assert.rejects(sales.confirm(checkout,expiryQuote.id,{...acceptance[results.findIndex(result=>result.status==='fulfilled')],...command()}),{code:'VERSION_CONFLICT'});
+  await sales.confirm(checkout,expiryQuote.id,confirmation(expiryQuote.totalPyg));
+  await assert.rejects(sales.verifyPayment(paymentActor,expiryQuote.id,{...payment,...command()}),{code:'VERSION_CONFLICT'});
   current=new Date(current.getTime()+10*60_000);
-  await assert.rejects(sales.verifyPayment(actor,expiryQuote.id,{...payment,...command(),reference:'LATE-QA'}),{code:'INVALID_TRANSITION'});
+  await assert.rejects(sales.verifyPayment(paymentActor,expiryQuote.id,{...payment,...command(),reference:'LATE-QA'}),{code:'INVALID_TRANSITION'});
   await Promise.all([sales.expireDue(),sales.expireDue()]);
   assert.equal((await sales.get(actor,expiryQuote.id)).state,'EXPIRED');
   assert.equal(Number((await store.one('SELECT COUNT(*) AS n FROM audit WHERE org_id=? AND action=?',orgId,`sales.${expiryQuote.id}.expire`))!.n),1);
   assert.equal((await inventory.sellableStock(customer,{sku:'FARO'})).sellable,1);
-  const stale=await sales.quote(actor,quoteBody());
+  const stale=await sales.quote(checkout,quoteBody());
   await save([{sku:'FARO',catalog:{pricePyg:110000}}]);
-  await assert.rejects(sales.confirm(actor,stale.id,confirmation(stale.totalPyg)),{code:'VERSION_CONFLICT'});
+  await assert.rejects(sales.confirm(checkout,stale.id,confirmation(stale.totalPyg)),{code:'VERSION_CONFLICT'});
   assert.equal((await sales.get(actor,stale.id)).totalPyg,115000);
-  assert.equal((await sales.quote(actor,quoteBody())).totalPyg,125000);
-  const activeQuote=await sales.quote(actor,quoteBody());
+  assert.equal((await sales.quote(checkout,quoteBody())).totalPyg,125000);
+  const activeQuote=await sales.quote(checkout,quoteBody());
   await save([{sku:'FARO',catalog:{active:false}}]);
-  await assert.rejects(sales.confirm(actor,activeQuote.id,confirmation(activeQuote.totalPyg)),{code:'VERSION_CONFLICT'});
+  await assert.rejects(sales.confirm(checkout,activeQuote.id,confirmation(activeQuote.totalPyg)),{code:'VERSION_CONFLICT'});
 }
 test('NX-03 protege cotización, última unidad, pago, cancelación y vencimiento en SQLite',async t=>{
   await exercise(t,new Store(':memory:'));

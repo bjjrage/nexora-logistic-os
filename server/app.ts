@@ -30,6 +30,7 @@ import { clientErrorKinds, reportClientError, reportServerError } from './sentry
 import { Transfers } from './merchant-transfers.ts';
 import { MerchantStock } from './merchant-stock.ts';
 import { Sales } from './sales.ts';
+import { salesActor } from './sales-config.ts';
 const customerDataPrefix = '/api/customer-data/';
 const customerRead = /^(inventory(\/(products|stock|sellable|locations\/stock|movements|export\.csv|movements\/export\.csv))?|orders\/(read|export\.csv)|quadminds\/shipments\/[a-f0-9-]+\/proofs|customer-evidence\/[a-f0-9-]+)$/i;
 export function createApp(store: Database, tracking = new QuadMindsTracking(store), quad = new QuadOperations(store),diagnostics=new Diagnostics()) {
@@ -146,9 +147,19 @@ export function createApp(store: Database, tracking = new QuadMindsTracking(stor
       app.get(prefix, async (req,res) => res.json(await sales.list(await auth(req),req.query)));
       app.get(prefix+'/:id', async (req,res) => res.json(await sales.get(await auth(req),String(req.params.id))));
     }
-    app.post('/api/sales/quotes', async (req,res) => res.status(201).json(await sales.quote(await auth(req),req.body)));
-    app.post('/api/sales/:id/confirm', async (req,res) => res.json(await sales.confirm(await auth(req),String(req.params.id),req.body)));
-    app.post('/api/sales/:id/payment/verify', async (req,res) => res.json(await sales.verifyPayment(await auth(req),String(req.params.id),req.body)));
+    const checkout='/api/commerce';
+    const checkoutActor=(req:Request)=>salesActor(store,req.headers.authorization,'CHECKOUT');
+    app.get(checkout+'/catalog',async(req,res)=>res.json(await sales.catalog(await checkoutActor(req),req.query)));
+    app.get(checkout+'/stock',async(req,res)=>res.json(await sales.stock(await checkoutActor(req),req.query)));
+    app.get(checkout+'/coverage',async(req,res)=>res.json(sales.coverage(await checkoutActor(req),req.query)));
+    app.post(checkout+'/quotes',async(req,res)=>res.status(201).json(await sales.quote(await checkoutActor(req),req.body)));
+    app.post(checkout+'/quotes/:id/confirm',async(req,res)=>res.json(await sales.confirm(await checkoutActor(req),String(req.params.id),req.body)));
+    app.get(checkout+'/orders/:id',async(req,res)=>res.json(await sales.get(await checkoutActor(req),String(req.params.id))));
+    app.post(checkout+'/orders/:id/cancel',async(req,res)=>res.json(await sales.cancel(await checkoutActor(req),String(req.params.id),req.body)));
+    app.post('/api/integrations/nx06/orders/:id/payment',async(req,res)=>{
+      const actor=await salesActor(store,req.headers.authorization,'PAYMENT');
+      res.json(await sales.verifyPayment(actor,String(req.params.id),req.body));
+    });
     app.post('/api/sales/:id/cancel', async (req,res) => res.json(await sales.cancel(await auth(req),String(req.params.id),req.body)));
     installInventoryRoutes(app,store,auth);
     installQuadOperationRoutes(app,store,auth,quad);

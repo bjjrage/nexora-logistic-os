@@ -99,7 +99,10 @@ test('NX-02: edición e importación comercial muestran solo el vendible NEXORA'
     await page.screenshot({path:'.local/nx02-catalogo-escritorio.png',fullPage:true});
     expect(Number((await store.one('SELECT COUNT(*) AS n FROM inventory_orders'))!.n)).toBe(0);
   } finally {
-    await new Promise<void>(resolve => server.close(() => resolve()));
+    await new Promise<void>(resolve=>{
+      server.close(()=>resolve());
+      server.closeAllConnections();
+    });
     await store.close();
   }
 });
