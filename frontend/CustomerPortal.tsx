@@ -8,6 +8,7 @@ import HelpTip from './HelpTip';
 import StatCard from './StatCard';
 import { customerBadge, customerState, movementLabels } from './customer-labels';
 import CustomerOrders, { type CustomerOrder } from './portal/CustomerOrders';
+import CustomerSales from './portal/CustomerSales';
 import TransferBoard from './TransferBoard';
 import CustomerProducts from './portal/CustomerProducts';
 import { customerData } from './api';
@@ -213,8 +214,8 @@ export default function CustomerPortal({ user, busy, onLogout }: Props) {
           {view === 'conversaciones' && <Pending title="Bandeja" sections={['Conversaciones y atención', 'WhatsApp', 'Instagram', 'Messenger']} />}
           {view === 'mi-bot' && <Pending title="Estado del bot" sections={['Conocimiento', 'Canales', 'Activación']} />}
           {view === 'pedidos' && <>
+            <CustomerSales revision={revision} />
             <CustomerOrders revision={revision} />
-            <Pending title="Ventas y cobros" sections={['Órdenes de venta', 'Cobros y comprobantes comerciales']} />
           </>}
           {view === 'configuracion' && <>
             <section className="card customer-account">

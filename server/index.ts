@@ -8,6 +8,7 @@ import type { Database } from './database.ts';
 import {Diagnostics} from './observability.ts';
 import {alertingSink} from './alerts.ts';
 import { closeSentry, initializeSentry, reportServerError } from './sentry.ts';
+import { startSaleExpiry } from './sales.ts';
 
 if (existsSync('.env')) loadEnvFile('.env');
 if(!process.env.RELEASE_SHA&&process.env.RAILWAY_GIT_COMMIT_SHA)process.env.RELEASE_SHA=process.env.RAILWAY_GIT_COMMIT_SHA;
@@ -24,6 +25,9 @@ const host=process.env.HOST??'127.0.0.1';
 if(!Number.isInteger(port)||port<1||port>65535) throw new Error('PORT debe ser un puerto TCP válido.');
 const diagnostics=new Diagnostics(alertingSink());
 const server=createApp(store,undefined,undefined,diagnostics).listen(port,host,()=>diagnostics.emit('server.started',{host,port,database:store.kind}));
+const stopSaleExpiry=startSaleExpiry(store,error=>{
+    diagnostics.emit('sales.expiry.error',{errorType:error instanceof Error ? error.name : 'UnknownError'});
+});
 let stopping = false;
 let handlingFatal = false;
 const shutdown = () => {
@@ -31,6 +35,7 @@ const shutdown = () => {
     stopping = true;
     setTimeout(() => process.exit(1), 10000).unref();
     server.close(async () => {
+        await stopSaleExpiry();
         await store.close();
         if (handlingFatal) return;
         try {

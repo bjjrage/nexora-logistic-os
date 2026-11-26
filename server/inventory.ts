@@ -459,6 +459,7 @@ export class Inventory {
     const b = inventorySchemas.orderUpdate.parse(input);
     return this.command(actor, `orders.${orderId}.update`, b, async () => {
       const order = await this.record('inventory_orders', orderId, actor);
+      await this.assertStandaloneOrder(actor, orderId);
       ensure(order.status === 'DRAFT', 'INVALID_TRANSITION', 'Only draft orders may be edited.');
       ensure(!await this.store.one("SELECT op.id FROM inventory_order_parcels op WHERE op.org_id=? AND op.order_id=? AND NOT EXISTS(SELECT 1 FROM inventory_movements m WHERE m.org_id=op.org_id AND m.parcel_id=op.parcel_id AND m.action='RELEASE' AND m.from_status='RESERVED') LIMIT 1", actor.orgId, order.id), 'INVALID_TRANSITION', 'El pedido tiene unidades reservadas o procesadas.');
       const currentLines = await this.store.all('SELECT id,product_id,quantity FROM inventory_order_lines WHERE org_id=? AND order_id=? ORDER BY id', actor.orgId, order.id);
@@ -491,11 +492,17 @@ export class Inventory {
       return await this.orderView(actor, await this.record('inventory_orders', order.id, actor));
     }, ['ADMIN', 'OPERATIONS']);
   }
-  async cancelOrder(actor: InventoryActor, orderId: string, input: Row) {
+  private async assertStandaloneOrder(actor: InventoryActor, orderId: string) {
+    ensure(!await this.store.one('SELECT id FROM sales WHERE org_id=? AND order_id=?', actor.orgId, orderId),
+      'INVALID_TRANSITION','Gestioná esta orden desde Ventas.',409);
+  }
+
+  async cancelOrder(actor: InventoryActor, orderId: string, input: Row, fromSales = false) {
     this.allow(actor, ['ADMIN', 'OPERATIONS']);
     const b = inventorySchemas.orderCancel.parse(input);
     return this.command(actor, `orders.${orderId}.cancel`, b, async () => {
       const order = await this.record('inventory_orders', orderId, actor);
+      if (!fromSales) await this.assertStandaloneOrder(actor, orderId);
       ensure(order.status === 'DRAFT', 'INVALID_TRANSITION', 'Only draft orders may be cancelled.');
       ensure(!await this.store.one("SELECT op.id FROM inventory_order_parcels op WHERE op.org_id=? AND op.order_id=? AND NOT EXISTS(SELECT 1 FROM inventory_movements m WHERE m.org_id=op.org_id AND m.parcel_id=op.parcel_id AND m.action='RELEASE' AND m.from_status='RESERVED') LIMIT 1", actor.orgId, order.id), 'INVALID_TRANSITION', 'El pedido tiene unidades reservadas o procesadas.');
       const updated = await this.store.run("UPDATE inventory_orders SET status='CANCELLED',updated_at=? WHERE id=? AND org_id=? AND status='DRAFT'", now(), order.id, actor.orgId);
@@ -721,6 +728,7 @@ export class Inventory {
     const b = inventorySchemas.reserve.parse(input);
     return this.command(actor, `orders.${orderId}.reserve`, b, async () => {
       const order = await this.record('inventory_orders', orderId, actor);
+      await this.assertStandaloneOrder(actor, orderId);
       await this.client(actor, order.client_id);
       ensure(order.status === 'DRAFT', 'INVALID_TRANSITION', 'El pedido ya está reservado o procesado.');
       if (b.locationId) { const location = await this.location(actor, b.locationId); ensure(location.active, 'INVALID_TRANSITION', 'La ubicación está archivada.'); }
@@ -776,10 +784,11 @@ export class Inventory {
     });
   }
 
-  async unreserveOrder(actor: InventoryActor, orderId: string, input: Row) {
+  async unreserveOrder(actor: InventoryActor, orderId: string, input: Row, fromSales = false) {
     const b = inventorySchemas.unreserve.parse(input);
     return this.command(actor, `orders.${orderId}.unreserve`, b, async () => {
       const order = await this.record('inventory_orders', orderId, actor);
+      if (!fromSales) await this.assertStandaloneOrder(actor, orderId);
       await this.client(actor, order.client_id);
       ensure(order.status === 'RESERVED', 'INVALID_TRANSITION', 'Solo se puede desreservar un pedido que no tenga unidades cargadas o despachadas.');
       const items = await this.store.all(`SELECT op.*,p.state AS parcel_state,p.custody_type,p.custody_id AS parcel_custody FROM inventory_order_parcels op JOIN parcels p ON p.id=op.parcel_id AND p.org_id=op.org_id WHERE op.org_id=? AND op.order_id=? AND op.state='RESERVED'`, actor.orgId, order.id);
@@ -1169,7 +1178,7 @@ export class Inventory {
     if (actor.role === 'CUSTOMER') { ensure(actor.clientId, 'FORBIDDEN', 'La sesión de cliente no tiene un cliente asociado.', 403); clientId = actor.clientId; }
     else if (clientFilter) { await this.client(actor, clientFilter); clientId = clientFilter; }
     const page=z.object({limit:z.coerce.number().int().min(1).max(200).default(50),offset:z.coerce.number().int().min(0).max(1000000).default(0),q:z.string().trim().max(200).default(''),status:z.enum(['','DRAFT','RESERVED','PARTIALLY_LOADED','LOADED','IN_TRANSIT','PARTIAL','DELIVERED','CANCELLED','EXCEPTION']).default('')}).parse(options);
-    const predicates=['o.org_id=?'],args:any[]=[actor.orgId];
+    const predicates=['o.org_id=?',"NOT EXISTS(SELECT 1 FROM sales s WHERE s.org_id=o.org_id AND s.order_id=o.id AND s.state='AWAITING_PAYMENT')"],args:any[]=[actor.orgId];
     if(clientId){predicates.push('o.client_id=?');args.push(clientId);}
     if(page.status){predicates.push('o.status=?');args.push(page.status);}
     if(page.q){predicates.push('(lower(o.external_id) LIKE ? OR lower(o.recipient_name) LIKE ? OR lower(o.destination) LIKE ? OR lower(o.recipient_phone) LIKE ? OR lower(c.name) LIKE ?)');args.push(...Array(5).fill('%'+page.q.toLowerCase()+'%'));}

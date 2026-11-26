@@ -29,6 +29,7 @@ import {installBillingRoutes} from './billing.ts';
 import { clientErrorKinds, reportClientError, reportServerError } from './sentry.ts';
 import { Transfers } from './merchant-transfers.ts';
 import { MerchantStock } from './merchant-stock.ts';
+import { Sales } from './sales.ts';
 const customerDataPrefix = '/api/customer-data/';
 const customerRead = /^(inventory(\/(products|stock|sellable|locations\/stock|movements|export\.csv|movements\/export\.csv))?|orders\/(read|export\.csv)|quadminds\/shipments\/[a-f0-9-]+\/proofs|customer-evidence\/[a-f0-9-]+)$/i;
 export function createApp(store: Database, tracking = new QuadMindsTracking(store), quad = new QuadOperations(store),diagnostics=new Diagnostics()) {
@@ -45,6 +46,7 @@ export function createApp(store: Database, tracking = new QuadMindsTracking(stor
         if (req.path.startsWith(customerDataPrefix)) {
             const path = req.path.slice(customerDataPrefix.length);
             if (path === 'transfers' && req.method === 'GET' || req.method === 'POST' && /^transfers\/(prepare|[a-f0-9-]{36}\/(dispatch|cancel))$/.test(path)) return next();
+            if (['GET','HEAD'].includes(req.method) && /^sales(?:\/[a-f0-9-]{36})?$/.test(path)) return next();
             if (req.method === 'GET' && path === 'merchant/stock.xlsx') return next();
             if (req.method === 'POST' && (path === 'merchant/preview' || path === 'merchant/save')) return next();
             ensure(['GET','HEAD'].includes(req.method) && customerRead.test(path),'NOT_FOUND','Recurso no encontrado.',404);
@@ -139,6 +141,15 @@ export function createApp(store: Database, tracking = new QuadMindsTracking(stor
     });
     app.post(customerDataPrefix + 'merchant/preview', async (req,res) => res.json(await merchant.preview(await auth(req),req.body)));
     app.post(customerDataPrefix + 'merchant/save', async (req,res) => res.json(await merchant.save(await auth(req),req.body)));
+    const sales = new Sales(store);
+    for (const prefix of ['/api/sales', customerDataPrefix + 'sales']) {
+      app.get(prefix, async (req,res) => res.json(await sales.list(await auth(req),req.query)));
+      app.get(prefix+'/:id', async (req,res) => res.json(await sales.get(await auth(req),String(req.params.id))));
+    }
+    app.post('/api/sales/quotes', async (req,res) => res.status(201).json(await sales.quote(await auth(req),req.body)));
+    app.post('/api/sales/:id/confirm', async (req,res) => res.json(await sales.confirm(await auth(req),String(req.params.id),req.body)));
+    app.post('/api/sales/:id/payment/verify', async (req,res) => res.json(await sales.verifyPayment(await auth(req),String(req.params.id),req.body)));
+    app.post('/api/sales/:id/cancel', async (req,res) => res.json(await sales.cancel(await auth(req),String(req.params.id),req.body)));
     installInventoryRoutes(app,store,auth);
     installQuadOperationRoutes(app,store,auth,quad);
     // Inventory/customer read routes are registered above the internal-operation boundary.
