@@ -61,6 +61,7 @@ export class PostgresStore implements Database {
     if (failure.code === '23P01') return new DomainError('VERSION_CONFLICT', 'El chofer o el vehículo ya está asignado a otra ruta en ese horario.');
     if (failure.code === '23505' && failure.constraint === 'one_active_assignment') return new DomainError('VERSION_CONFLICT', 'El bulto ya está asignado a otra ruta.');
     if (failure.code === '23505') return new DomainError('VALIDATION_ERROR', 'Ya existe un registro con esa referencia.', 409);
+    if (failure.constraint === 'sale_payment_required') return new DomainError('INVALID_TRANSITION','La venta requiere pago verificado.',409);
     if (failure.code === '23503' || failure.code === '23514') return new DomainError('VALIDATION_ERROR', 'La operación no cumple las reglas de integridad.', 400);
     return error;
   }
@@ -91,7 +92,7 @@ export class PostgresStore implements Database {
   }
   async verify() {
     const versions = await this.all('SELECT version FROM schema_migrations ORDER BY version');
-    if (versions.map(row => row.version).join(',') !== '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,29') throw new Error('La base de Nexora no tiene las migraciones esperadas.');
+    if (versions.map(row => row.version).join(',') !== '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,29,30') throw new Error('La base de Nexora no tiene las migraciones esperadas.');
   }
   async close() { await this.pool.end(); }
 }

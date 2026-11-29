@@ -156,3 +156,20 @@ Puede seleccionarse por `parcelIds` o `serials`. Las unidades solo vuelven a dis
 
 La pantalla de Inventario presenta esos totales en tarjetas KPI interactivas: elegir un estado aplica el filtro correspondiente a la tabla; también se puede filtrar por cliente. Para `CUSTOMER`, todos los datos y agregados quedan limitados al cliente autenticado, y las ubicaciones se limitan a las que aparecen en sus saldos, unidades o movimientos. `GET /api/inventory/export.csv` consulta todos los registros dentro del mismo ámbito y no reutiliza los límites del snapshot.
 
+## Catálogo comercial y stock vendible
+
+El portal usa `GET /api/customer-data/inventory/products` y `POST /api/customer-data/merchant/{preview,save}`. En las filas de catálogo, `catalog` admite `pricePyg` (guaraníes enteros de 0 a 1.000.000.000), `variantGroup`, `variant`, `description`, `saleTerms` y `active`. Cada variante usa un SKU propio. El grupo y la variante se completan juntos. Los campos omitidos conservan su valor. `null` limpia los campos opcionales y diferencia un precio sin definir de un precio cero. Las filas con `catalog` excluyen `quantity`. El Excel del catálogo deja intactos los campos comerciales en blanco y la edición manual permite limpiarlos.
+
+`GET /api/customer-data/inventory/sellable?sku=…` toma el comercio de la sesión. Personal autorizado consulta `GET /api/inventory/sellable?clientId=…&sku=…`. Respuesta `{ productId, sku, active, pricePyg, source: "NEXORA", sellable }`. El catálogo del portal muestra el mismo cálculo como `nexoraSellable`.
+
+El cálculo suma saldos disponibles o cuenta unidades serializadas disponibles en ubicaciones activas fuera de cuarentena. Un SKU inactivo o con stock solo propio devuelve cero. Un SKU ajeno o inexistente devuelve 404 en el ámbito del comercio autenticado. Los saldos en tránsito, en vehículo, reservados o bloqueados quedan excluidos. La consulta es informativa y la reserva operativa vuelve a validar estado y disponibilidad.
+
+### Cambios versionados de catálogo para RAG
+
+`GET /api/inventory/catalog/changes?clientId=…&after=0&limit=50` requiere rol `ADMIN` u `OPERATIONS` de la organización del comercio. Responde `{ clientId, items, nextAfter, hasMore }`. Cada cambio trae `version` como cadena decimal ascendente, `productId` estable, `sku`, `previousSku` (el código anterior tras un renombre o `null`) y `operation`.
+
+- `UPSERT` incluye `document` con `name`, `variantGroup`, `variant`, `description` y `saleTerms`.
+- `REMOVE` indica baja o inactivación y omite `document`. Reactivar genera otro `UPSERT`.
+
+La migración publica el estado inicial de los SKU existentes. Los cambios se guardan en la misma transacción del catálogo. El consumidor comienza con `after=0` por comercio, conserva la última versión aplicada por `productId`, reemplaza la entrada anterior al cambiar el SKU y persiste `nextAfter` cuando aplica la página. Puede volver a leer una página sin aplicar versiones iguales o anteriores. Los cambios de stock por sí solos quedan fuera del feed. Precio, actividad y disponibilidad comercial se leen de la API en vivo.
+

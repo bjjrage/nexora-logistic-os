@@ -198,7 +198,24 @@ test('billing: admin setup, customer, issuer, draft, edit, confirm, print data a
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
  await page.setViewportSize({width:1280,height:720});
  await page.emulateMedia({media:'print'});await expect(page.locator('#billing-print-view')).toBeVisible();await expect(page.locator('#billing-print-view')).toContainText('Distribución QA');await page.emulateMedia({media:'screen'});
- await page.getByRole('button',{name:'Emisión electrónica',exact:true}).click();await expect(page.getByRole('heading',{name:'Activar factura electrónica'})).toBeVisible();await expect(page.getByText('Pendiente de habilitación',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Facturas de desarrollo',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Facturas de desarrollo'})).toBeVisible();
+ await page.getByRole('button',{name:'Nueva factura',exact:true}).click();
+ await page.getByLabel('Receptor',{exact:true}).fill('Comprador fiscal QA');
+ await page.getByLabel('Número de cédula',{exact:true}).fill('1234567');
+ await page.getByLabel('Código',{exact:true}).fill('QA-SERVICIO');
+ await page.getByLabel('Descripción',{exact:true}).fill('Servicio fiscal QA');
+ await page.getByLabel('Precio unitario con IVA (Gs.)',{exact:true}).fill('110000');
+ await page.getByRole('button',{name:'Guardar borrador',exact:true}).click();
+ await expect(page.getByText('Comprador fiscal QA',{exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Solicitar emisión de desarrollo'})).toBeDisabled();
+ await page.reload();
+ await page.getByRole('button',{name:'Facturación',exact:true}).click();
+ await page.getByRole('button',{name:'Facturas de desarrollo',exact:true}).click();
+ await expect(page.getByText('Comprador fiscal QA',{exact:true})).toBeVisible();
+ await page.setViewportSize({width:390,height:844});
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+
  expect(crashes).toEqual([]);
 });
 

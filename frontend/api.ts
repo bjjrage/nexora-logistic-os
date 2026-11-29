@@ -1,4 +1,5 @@
 import {reportClientError} from './diagnostics.ts';
+export const customerData = '/api/customer-data';
 export type ApiProblem=Error&{code?:string;details?:unknown;status?:number;requestId?:string};
 
 export async function api<T>(path:string,init?:RequestInit,options:{timeoutMs?:number;fetcher?:typeof fetch}={}):Promise<T>{

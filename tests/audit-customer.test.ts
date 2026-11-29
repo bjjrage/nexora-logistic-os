@@ -101,6 +101,28 @@ async function login(base: string, username: string, customer = true): Promise<R
   return await request(base, customer ? '/api/customer/login' : '/api/login', { method: 'POST', body: { username, password } });
 }
 
+test('depósito propio: cada cuenta escribe su inventario y la suspensión impide confirmar', async t => {
+  const f = await fixture(t);
+  const a = (await login(f.base,'customer-a')).cookie!;
+  const b = (await login(f.base,'customer-b')).cookie!;
+  const path = '/api/customer-data/merchant/';
+  const rows = [{sku:'PROPIO-01',name:'Producto de prueba',quantity:8}];
+  const post = (cookie:string,route:string,body:Json) => request(f.base,path+route,{method:'POST',cookie,body});
+  const preview = await post(a,'preview',{rows});
+  assert.equal(preview.status,200);
+  const payload = {rows,token:preview.body.token,commandId:randomUUID()};
+  assert.equal((await post(b,'save',payload)).status,409);
+  assert.equal((await post(f.adminCookie,'save',payload)).status,401);
+  assert.equal((await post(a+'; '+f.adminCookie,'save',payload)).body.count,1);
+  assert.equal((await post(a,'save',payload)).body.count,1);
+  const search = '/api/customer-data/inventory/products?own=all&q=PROPIO-01';
+  assert.equal((await request(f.base,search,{cookie:a})).body.total,1);
+  assert.equal((await request(f.base,search,{cookie:b})).body.total,0);
+  await f.store.run('UPDATE customer_accounts SET enabled=0 WHERE id=?',f.a);
+  assert.equal((await post(a,'save',payload)).status,401);
+  assert.equal((await request(f.base,path+'stock.xlsx',{cookie:a})).status,401);
+});
+
 test('auditoría: sesiones de dos clientes quedan aisladas de las APIs internas y la revocación expira la sesión', async t => {
   const f = await fixture(t);
   const [loginA, loginB] = await Promise.all([login(f.base, 'customer-a'), login(f.base, 'customer-b')]);
@@ -141,6 +163,21 @@ test('auditoría: sesiones de dos clientes quedan aisladas de las APIs internas 
   const foreignOrder = await request(f.base, `/api/orders/${f.orderB}`, { cookie: loginA.cookie });
   assert.ok(foreignOrder.status === 403 || foreignOrder.status === 404);
   assert.equal(foreignOrder.body.externalId, undefined);
+  const catalog = '/api/customer-data/inventory/products';
+  assert.equal((await request(f.base, catalog, { cookie: f.adminCookie })).status, 401);
+  for (const [cookie, own, foreign] of [[loginA.cookie, 'A', 'B'], [loginB.cookie, 'B', 'A']] as const) {
+    const ownCatalog = await request(f.base, catalog + '?limit=1', { cookie: f.adminCookie + '; ' + cookie });
+    assert.equal(ownCatalog.status, 200);
+    assert.match(ownCatalog.body.items[0].sku, new RegExp('AUDIT-' + own));
+    assert.equal(ownCatalog.body.total, own === 'A' ? 2 : 1);
+    const empty = await request(f.base, catalog + '?q=AUDIT-' + foreign, { cookie });
+    assert.equal(empty.status, 200);
+    assert.deepEqual(empty.body.items, []);
+    const forced = await request(f.base, catalog + '?clientId=' + f.clients[own === 'A' ? 1 : 0], { cookie });
+    assert.ok([403, 404].includes(forced.status));
+    assert.equal(forced.body.items, undefined);
+    assert.equal((await request(f.base, catalog, { cookie, method: 'POST', body: {} })).status, 404);
+  }
   const csvA = await request(f.base, '/api/inventory/export.csv', { cookie: loginA.cookie });
   assert.equal(csvA.status, 200);
   assert.match(csvA.body.raw, /AUDIT-A-QTY/);

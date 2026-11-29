@@ -12,7 +12,8 @@ export async function clientRemovalPreview(store:Database,actor:Actor,clientId:s
  authorize(actor,['ADMIN']);
  const row=await store.one(`
   SELECT c.id,c.name,c.archived_at,
-   EXISTS (SELECT 1 FROM client_history h WHERE h.org_id=c.org_id AND h.client_id=c.id) AS has_history,
+   (EXISTS (SELECT 1 FROM client_history h WHERE h.org_id=c.org_id AND h.client_id=c.id)
+    OR EXISTS (SELECT 1 FROM fiscal_invoices f WHERE f.org_id=c.org_id AND f.client_id=c.id)) AS has_history,
    (SELECT COUNT(*) FROM billing_documents d WHERE d.org_id=c.org_id AND d.client_id=c.id) AS billing_documents,
    (SELECT COUNT(*) FROM inventory_products p WHERE p.org_id=c.org_id AND p.client_id=c.id) AS products,
    (SELECT COUNT(*) FROM inventory_orders o WHERE o.org_id=c.org_id AND o.client_id=c.id) AS orders,
