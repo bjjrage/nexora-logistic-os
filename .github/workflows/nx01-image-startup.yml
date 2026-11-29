@@ -1,0 +1,68 @@
+name: NX-01 image startup on PostgreSQL v31
+on:
+  push:
+    branches: [codex/nx01-validacion-remota]
+permissions:
+  contents: read
+jobs:
+  readiness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CANDIDATE_SHA: 382a4e7eb150850a3716d4de4540ccda45fa1549
+      PG_TEST_ADMIN_URL: postgresql://postgres:ci_fixture_only@127.0.0.1:5432/postgres
+    services:
+      postgres:
+        image: postgres:17.11
+        env:
+          POSTGRES_PASSWORD: ci_fixture_only
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 382a4e7eb150850a3716d4de4540ccda45fa1549
+          persist-credentials: false
+      - name: Verify exact candidate
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          test -z "$(git status --porcelain)"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.20.0'
+          cache: npm
+      - name: Prepare disposable PostgreSQL v31
+        env:
+          POSTGRES_ID: ${{ job.services.postgres.id }}
+        run: |
+          npm ci --omit=dev
+          node scripts/prepare-test-postgres.ts
+          schema="$(docker exec "$POSTGRES_ID" psql -U postgres -d nexora_test -tAqc 'SELECT max(version) FROM nexora.schema_migrations')"
+          test "$schema" = 31
+          echo "PostgreSQL schema: $schema"
+      - name: Build candidate Dockerfile
+        run: docker build --tag "nexora-nx01-smoke:$CANDIDATE_SHA" .
+      - name: Start using the image CMD and verify readiness
+        run: |
+          env_file="$(mktemp)"
+          trap 'rm -f "$env_file"' EXIT
+          grep -E '^(DATABASE_URL|DATABASE_LOCAL_TEST|NODE_ENV)=' .local/staging/test.env > "$env_file"
+          printf 'DATABASE_PROVIDER=postgres\nHOST=127.0.0.1\nPORT=8080\nRELEASE_SHA=%s\n' "$CANDIDATE_SHA" >> "$env_file"
+          docker run --detach --name nx01-smoke --network host --env-file "$env_file" "nexora-nx01-smoke:$CANDIDATE_SHA"
+          test "$(docker inspect --format '{{json .Config.Cmd}}' nx01-smoke)" = '["node","server/index.ts"]'
+          for attempt in $(seq 1 45); do
+            status="$(curl -sS --max-time 2 -o /tmp/nx01-ready.json -w '%{http_code}' http://127.0.0.1:8080/api/ready 2>/dev/null || true)"
+            if [ "$status" = 200 ]; then break; fi
+            test "$(docker inspect --format '{{.State.Running}}' nx01-smoke)" = true
+            sleep 1
+          done
+          test "$status" = 200
+          echo "GET /api/ready: $status"
+          node --input-type=module -e 'import assert from "node:assert/strict"; import fs from "node:fs"; const ready=JSON.parse(fs.readFileSync("/tmp/nx01-ready.json")); assert.equal(ready.status,"ready"); assert.equal(ready.database,"connected"); console.log(JSON.stringify(ready)); const version=await (await fetch("http://127.0.0.1:8080/api/version")).json(); assert.equal(version.release,process.env.CANDIDATE_SHA); console.log(JSON.stringify(version));'
+      - name: Stop isolated API
+        if: always()
+        run: |
+          if docker container inspect nx01-smoke >/dev/null 2>&1; then
+            docker logs --tail 20 nx01-smoke
+            docker rm -f nx01-smoke
+          fi
