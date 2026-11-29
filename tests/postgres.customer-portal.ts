@@ -56,7 +56,7 @@ test('PostgreSQL aislado: consulta y exportación del portal conservan el aislam
         assert.equal((await inventory.movementsPage(customer,{q:'RECEPCION-'+foreign})).total,0);
         assert.equal((await inventory.orders(customer)).total,1);
       }
-      const merchant = new MerchantStock(store), customer = {...actor, id:randomUUID(),role:'CUSTOMER' as const,clientId:a};
+      const merchant = new MerchantStock(store), customer = {...actor, id:randomUUID(),role:'CUSTOMER' as const,clientId:a,serviceMode:'COMMERCIAL' as const};
       await store.run('INSERT INTO customer_accounts(id,org_id,client_id,name,username,password_hash,enabled,created_at) VALUES(?,?,?,?,?,?,1,?)',
         customer.id,orgId,a,'Comercio A','qa-'+customer.id,'synthetic',new Date().toISOString());
       const rows = [{sku:'SKU-A',quantity:12},{sku:'PROPIO',name:'Solo depósito propio',quantity:0}];

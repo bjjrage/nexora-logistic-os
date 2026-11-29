@@ -5,10 +5,37 @@ import CustomerAccessPanel from './CustomerAccessPanel';
 import ClientLocations from './ClientLocations';
 import HelpTip from './HelpTip';
 import {api} from './api';
+import { serviceModeLabels, serviceModes, type ServiceMode } from '../shared/service-mode';
 
-export type ClientRecord={id:string;name:string;legalName?:string|null;taxId?:string|null;contactName?:string|null;phone?:string|null;email?:string|null;address?:string|null;city?:string|null;notes?:string|null;catalogProductCount?:number|string;archivedAt?:string|null};
+export type ClientRecord={serviceMode?:ServiceMode;id:string;name:string;legalName?:string|null;taxId?:string|null;contactName?:string|null;phone?:string|null;email?:string|null;address?:string|null;city?:string|null;notes?:string|null;catalogProductCount?:number|string;archivedAt?:string|null};
 type ClientForm={name:string;legalName:string;taxId:string;contactName:string;phone:string;email:string;address:string;city:string;notes:string};
 type Props={profileEnabled:boolean;initialClientId?:string;clients:ClientRecord[];shipments:{clientId:string}[];canManage:boolean;canManageAccess?:boolean;busy:boolean;actionError:string;onInventory:(clientId:string,view:'catalog'|'receive')=>void;action:(path:string,payload:Record<string,unknown>,message:string,onResult?:(result:Record<string,unknown>)=>void)=>Promise<boolean>};
+function ClientServiceMode({client, canEdit, busy, action, actionError}: {
+  client: ClientRecord; canEdit: boolean; busy: boolean; action: Props['action']; actionError: string;
+}) {
+  const current = client.serviceMode === 'COMMERCIAL' ? 'COMMERCIAL' : 'LOGISTICS';
+  const [mode, setMode] = useState<ServiceMode>(current);
+  const [failed, setFailed] = useState(false);
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    setFailed(!await action('/api/clients/'+encodeURIComponent(client.id)+'/service-mode',
+      {serviceMode: mode}, 'Modalidad actualizada.'));
+  };
+  return <section className="card">
+    <h2>Modalidad de servicio</h2>
+    {canEdit && !client.archivedAt ? <form className="inventory-actions" onSubmit={save}>
+      <label className="field">
+        <select aria-label="Modalidad de servicio" value={mode} onChange={event=>{setMode(event.target.value as ServiceMode);setFailed(false);}} disabled={busy}>
+          {serviceModes.map(value=><option key={value} value={value}>{serviceModeLabels[value]}</option>)}
+        </select>
+      </label>
+      <HelpTip label="Cambios de modalidad">Resolvé los traslados, ventas y reembolsos pendientes antes de pasar a Logística y distribución.</HelpTip>
+      <button className="button button-secondary" disabled={busy || current===mode}>Guardar modalidad</button>
+      {failed&&<p className="notice error" role="alert">{actionError||'No se pudo guardar la modalidad.'}</p>}
+    </form> : <span className="badge badge-neutral">{serviceModeLabels[current]}</span>}
+  </section>;
+}
+
 const emptyForm:ClientForm={name:'',legalName:'',taxId:'',contactName:'',phone:'',email:'',address:'',city:'',notes:''};
 const requiredDetails={legalName:'razón social',taxId:'RUC / identificación fiscal',contactName:'persona de contacto',phone:'teléfono',address:'dirección'};
 const missingDetails=(client:ClientRecord)=>Object.entries(requiredDetails).filter(([key])=>!String(client[key as keyof ClientRecord]??'').trim()).map(([,label])=>label);
@@ -105,6 +132,7 @@ export default function ClientsPanel({profileEnabled,initialClientId='',clients,
     {selected.notes&&<details className="tracking-help"><summary>Observaciones internas</summary><p>{selected.notes}</p></details>}
     {missing.length>0&&<p className="client-missing">Por completar: {missing.join(', ')}.</p>}
    </section>
+   <ClientServiceMode key={selected.id+selected.serviceMode} client={selected} canEdit={canManageAccess} busy={busy} actionError={actionError} action={action}/>
    <section aria-labelledby="client-next-steps"><h2 id="client-next-steps">Seguí con este cliente</h2><div className="client-steps">
     <article className="client-step"><span className="client-step-number">1</span><h3>Ficha del cliente</h3><p>{missing.length?'Completá sus datos de empresa y contacto.':'Datos de empresa y contacto registrados.'}</p>{canManage&&<button className="button button-secondary" onClick={()=>edit(selected)}>Completar / editar ficha</button>}</article>
     <article className="client-step"><span className="client-step-number">2</span><h3>Recibir mercadería</h3><button className="button button-primary" disabled={Boolean(selected.archivedAt)} onClick={()=>onInventory(selected.id,'receive')}>Ir a recepción<ArrowRight size={15}/></button></article>

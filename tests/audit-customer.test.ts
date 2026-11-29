@@ -103,6 +103,7 @@ async function login(base: string, username: string, customer = true): Promise<R
 
 test('depósito propio: cada cuenta escribe su inventario y la suspensión impide confirmar', async t => {
   const f = await fixture(t);
+  for (const client of f.clients) assert.equal((await f.post('/api/clients/'+client+'/service-mode',{serviceMode:'COMMERCIAL'})).status,200);
   const a = (await login(f.base,'customer-a')).cookie!;
   const b = (await login(f.base,'customer-b')).cookie!;
   const path = '/api/customer-data/merchant/';

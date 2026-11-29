@@ -29,7 +29,7 @@ async function exercise(t:TestContext,store:Database) {
   const customerId=randomUUID();
   await store.run('INSERT INTO customer_accounts(id,org_id,client_id,username,name,password_hash,enabled,created_at) VALUES(?,?,?,?,?,?,1,?)',
     customerId,orgId,a.id,'commerce-'+customerId,'QA','unused',new Date().toISOString());
-  const customer:Actor={id:customerId,orgId,role:'CUSTOMER',clientId:a.id,name:'QA',driverId:null};
+  const customer:Actor={id:customerId,orgId,role:'CUSTOMER',clientId:a.id,name:'QA',driverId:null,serviceMode:'COMMERCIAL'};
   let current = new Date('2026-11-25T12:00:00Z');
   const sales=new Sales(store,()=>current);
   const checkout:SalesActor={...actor,clientId:a.id,integration:{kind:'CHECKOUT'}};

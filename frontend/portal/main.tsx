@@ -3,11 +3,15 @@ import { createRoot } from 'react-dom/client';
 import { api } from '../api';
 import Brand from '../Brand';
 import CustomerPortal from '../CustomerPortal';
+import LogisticsPortal from './logistics/CustomerPortal';
+import commercialStyles from '../customer-portal.css?inline';
+import logisticsStyles from './logistics/customer-portal.css?inline';
+import type { ServiceMode } from '../../shared/service-mode';
 import PasswordReset from '../PasswordReset';
 import '../fonts.css';
 import '../styles.css';
 
-type Customer = { id: string; name: string; role: 'CUSTOMER'; clientId: string };
+type Customer = { id: string; name: string; role: 'CUSTOMER'; clientId: string; serviceMode: ServiceMode };
 const session = (signal?: AbortSignal) => api<{ user: Customer | null }>('/api/customer/session', { signal });
 const post = (path: string, data: object = {}) => api(path, {
   method: 'POST',
@@ -41,6 +45,7 @@ function PortalApp() {
   }, []);
 
   const accountId = user?.id;
+  const serviceMode = user?.serviceMode;
   useEffect(() => {
     if (!accountId) return;
     let pending: AbortController | undefined;
@@ -49,7 +54,7 @@ function PortalApp() {
       const controller = new AbortController();
       pending = controller;
       void session(controller.signal).then(result => {
-        if (!controller.signal.aborted && result.user?.id !== accountId) {
+        if (!controller.signal.aborted && (result.user?.id !== accountId || result.user?.serviceMode !== serviceMode)) {
           setError('');
           setUser(result.user);
         }
@@ -64,7 +69,7 @@ function PortalApp() {
       window.removeEventListener('hashchange', revalidate);
       window.removeEventListener('focus', revalidate);
     };
-  }, [accountId]);
+  }, [accountId, serviceMode]);
 
   async function authenticate(event: FormEvent) {
     event.preventDefault();
@@ -97,7 +102,14 @@ function PortalApp() {
   }
 
   if (loading) return <main className="auth-shell"><section className="auth-card"><Brand /><p role="status">Cargando portal…</p></section></main>;
-  if (user) return <>{error && <p className="notice error" role="alert">{error}</p>}<CustomerPortal key={user.id} user={user} busy={busy} onLogout={logout} /></>;
+  if (user) {
+    const commercial = user.serviceMode === 'COMMERCIAL';
+    const Portal = commercial ? CustomerPortal : LogisticsPortal;
+    return <>{error && <p className="notice error" role="alert">{error}</p>}
+      <style>{commercial ? commercialStyles : logisticsStyles}</style>
+      <Portal key={user.id} user={user} busy={busy} onLogout={logout} />
+    </>;
+  }
   return <main className="auth-shell"><section className="auth-card">
     <Brand />
     <h1>Portal de clientes</h1>

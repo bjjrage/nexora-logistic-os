@@ -13,7 +13,11 @@ const cdc='1'.repeat(44), xml='<rDE><DE Id="'+cdc+'"/></rDE>', pdf=Buffer.from('
 
 function fixture(t:TestContext, kind:'main'|'fiscal') {
   const directory=mkdtempSync(join(tmpdir(),'nexora-upgrade-'));
-  t.after(()=>rmSync(directory,{recursive:true,force:true}));
+  const closeBeforeCleanup: Array<() => void | Promise<void>> = [];
+  t.after(async()=>{
+    for (const close of closeBeforeCleanup) await close();
+    rmSync(directory,{recursive:true,force:true});
+  });
   const path=join(directory,'db.sqlite'), db=new DatabaseSync(path);
   db.exec('PRAGMA foreign_keys=ON');
   db.exec(readFileSync(new URL('../server/schema.sql',import.meta.url),'utf8'));
@@ -36,21 +40,21 @@ function fixture(t:TestContext, kind:'main'|'fiscal') {
       .run('qa-invoice','qa-org',cdc,xml,pdf,appliedAt,appliedAt);
     db.exec("INSERT INTO fiscal_invoice_sequences VALUES('DEVELOPMENT','qa-issuer',1,'001','001',2)");
   }
-  return {path,db};
+  return {path,db,closeBeforeCleanup};
 }
 
 test('SQLite upgrades deployed main 29 without losing procurement records',async t=>{
-  const {path,db}=fixture(t,'main');
+  const {path,db,closeBeforeCleanup}=fixture(t,'main');
   const before=db.prepare('SELECT * FROM procurement_parties').all();db.close();
-  const upgraded=new Store(path);t.after(()=>upgraded.close());
+  const upgraded=new Store(path);closeBeforeCleanup.push(()=>upgraded.close());
   assert.deepEqual(await upgraded.all('SELECT * FROM procurement_parties'),before);
-  assert.deepEqual((await upgraded.all('SELECT version FROM schema_migrations ORDER BY version')).map(row=>row.version),[...Array.from({length:27},(_,i)=>i+1),29,30]);
+  assert.deepEqual((await upgraded.all('SELECT version FROM schema_migrations ORDER BY version')).map(row=>row.version),[...Array.from({length:27},(_,i)=>i+1),29,30,31]);
   assert.deepEqual(await upgraded.all('SELECT * FROM fiscal_invoices'),[]);
   assert.deepEqual(await upgraded.all('PRAGMA foreign_key_check'),[]);
 });
 
 test('SQLite upgrades fiscal development 29 and preserves CDC, files and sequence across reopen',async t=>{
-  const {path,db}=fixture(t,'fiscal');
+  const {path,db,closeBeforeCleanup}=fixture(t,'fiscal');
   const invoice=db.prepare('SELECT * FROM fiscal_invoices').all();
   const sequence=db.prepare('SELECT * FROM fiscal_invoice_sequences').all();db.close();
   const upgraded=new Store(path);
@@ -59,19 +63,19 @@ test('SQLite upgrades fiscal development 29 and preserves CDC, files and sequenc
   assert.equal((await upgraded.one('SELECT applied_at FROM schema_migrations WHERE version=30'))?.applied_at,appliedAt);
   assert.deepEqual(await upgraded.all('SELECT * FROM procurement_parties'),[]);
   await upgraded.close();
-  const reopened=new Store(path);t.after(()=>reopened.close());
+  const reopened=new Store(path);closeBeforeCleanup.push(()=>reopened.close());
   assert.deepEqual(await reopened.all('SELECT * FROM fiscal_invoices'),invoice);
   assert.deepEqual(await reopened.all('SELECT * FROM fiscal_invoice_sequences'),sequence);
   assert.deepEqual(await reopened.all('PRAGMA foreign_key_check'),[]);
 });
 
 test('SQLite refuses ambiguous fiscal version ownership without changing the ledger or files', t=>{
-  const {path,db}=fixture(t,'fiscal');
+  const {path,db,closeBeforeCleanup}=fixture(t,'fiscal');
   db.exec('CREATE TABLE procurement_unknown(id TEXT)');
   const versions=db.prepare('SELECT * FROM schema_migrations ORDER BY version').all();
   const invoice=db.prepare('SELECT * FROM fiscal_invoices').all();db.close();
   assert.throws(()=>new Store(path),/fiscal 29 ambigua/);
-  const unchanged=new DatabaseSync(path);t.after(()=>unchanged.close());
+  const unchanged=new DatabaseSync(path);closeBeforeCleanup.push(()=>unchanged.close());
   assert.deepEqual(unchanged.prepare('SELECT * FROM schema_migrations ORDER BY version').all(),versions);
   assert.deepEqual(unchanged.prepare('SELECT * FROM fiscal_invoices').all(),invoice);
 });

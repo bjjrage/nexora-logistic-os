@@ -54,6 +54,7 @@ test('Clientes → Depósito habilita, suspende y reactiva un portal de consulta
     };
     await send('/api/setup',{organizationName:'Nexora portal QA',timezone:'America/Asuncion',username:'qa-admin',password:'Portal-QA-Admin-2026!'});
     const a=(await send('/api/clients',{name:'Mayorista A'})).id,b=(await send('/api/clients',{name:'Mayorista B'})).id;
+    for(const clientId of [a,b]) await store.run('UPDATE clients SET service_mode=? WHERE id=?','COMMERCIAL',clientId);
     const location=(await send('/api/inventory/locations',{code:'CENTRAL-QA',name:'Depósito Central',kind:'DEPOT'})).id;
     const north=(await send('/api/inventory/locations',{code:'NORTE-QA',name:'Depósito Norte',kind:'DEPOT'})).id;
     const privateLocation=(await send('/api/inventory/locations',{code:'PRIVADO-QA',name:'Depósito exclusivo B',kind:'DEPOT'})).id;
