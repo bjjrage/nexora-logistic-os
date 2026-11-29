@@ -14,3 +14,73 @@
 .dispatch-proposal{border:1px solid #bdcde3;background:#f8fafd;border-radius:12px;padding:16px}.dispatch-proposal>h3{margin:0 0 8px}.dispatch-proposal p{font-size:13px;line-height:1.5}.dispatch-proposal>.checkbox-field{margin:16px 0;font-size:13px;align-items:flex-start}.dispatch-proposal input[type=checkbox]{flex:none;width:17px;height:17px;accent-color:#c8102e}.dispatch-proposal .dispatch-stop-list p{margin:8px 0}.dispatch-proposal .place-approximate{padding:9px 12px}
 @media(max-width:600px){.reserved-dispatch>.card-header{flex-direction:column}.reserved-dispatch>.card-header>.button{align-self:flex-start;border-radius:999px;max-width:100%}}
 .dispatch-batch{margin:14px 0;border:1px solid #cbd6e6;border-radius:12px;padding:14px}.dispatch-batch h3{margin:0}.dispatch-batch-history{background:#fafbfc;font-size:13px}.dispatch-batch-history>summary{cursor:pointer;line-height:1.6}.dispatch-batch .button-row{display:flex;flex-wrap:wrap;gap:12px}
+
+/* Despacho: indicadores por función y hoja de reparto por camión. */
+.reserved-dispatch .dispatch-overview > div {
+  --ink: #41474c;
+  --surface: #eeefed;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid transparent;
+  border-inline-start: 4px solid var(--ink);
+  transition: box-shadow .16s ease, transform .16s ease;
+}
+.reserved-dispatch .dispatch-overview > [data-tone="amber"] { --ink: #854700; --surface: #ffedc4; }
+.reserved-dispatch .dispatch-overview > [data-tone="violet"] { --ink: #583889; --surface: #eee5fa; }
+.reserved-dispatch .dispatch-overview > [data-tone="green"] { --ink: #165d45; --surface: #ddf2e7; }
+.reserved-dispatch .dispatch-overview > [data-tone="sand"] { --ink: #69452e; --surface: #f4e6d9; }
+.reserved-dispatch .dispatch-overview dt,
+.reserved-dispatch .dispatch-overview dd { color: inherit; }
+@media (hover: hover) {
+  .reserved-dispatch .dispatch-overview > div:hover {
+    box-shadow: 0 4px 10px #20242021, inset 0 0 0 1px var(--ink);
+    transform: translateY(-2px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reserved-dispatch .dispatch-overview > div { transition: none; }
+  .reserved-dispatch .dispatch-overview > div:hover { transform: none; }
+}
+.reserved-dispatch .dispatch-truck {
+  background: #f4f3ef;
+  border-color: #cbc9c2;
+  margin-block: 18px 28px;
+}
+.dispatch-truck > .card-header {
+  margin: -16px -16px 14px;
+  padding: 16px;
+  background: #292e33;
+  border-radius: 11px 11px 0 0;
+  flex-wrap: wrap;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.dispatch-truck > .card-header h4 { color: white; font-size: 17px; }
+.dispatch-truck > .card-header p { color: #e0e2df; }
+.dispatch-truck > .card-header .badge { background: #fff; color: #282e32; }
+.dispatch-truck .dispatch-stop-list { display: grid; gap: 10px; }
+.dispatch-truck .dispatch-stop-list > li {
+  padding: 14px;
+  border: 1px solid #cfcec7;
+  border-radius: 10px;
+  background: white;
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+}
+.dispatch-truck .dispatch-stop-number {
+  flex: none;
+  width: 26px;
+  background: #69419b;
+  color: white;
+}
+.dispatch-truck .dispatch-stop-number[data-color="1"] { background: #116958; }
+.dispatch-truck .dispatch-stop-number[data-color="2"] { background: #97491e; }
+.dispatch-truck .dispatch-stop-number[data-color="3"] { background: #36589b; }
+.dispatch-truck .dispatch-products > span { background: #f3f2ef; }
+@media (max-width: 1000px) {
+  .dispatch-truck .dispatch-stop-list > li > .dispatch-count { margin-left: 36px; }
+}
+@media (max-width: 600px) {
+  .dispatch-truck .dispatch-stop-list > li { padding: 10px; }
+  .dispatch-truck .dispatch-stop-list > li > .dispatch-count { margin-left: 0; }
+}
