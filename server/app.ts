@@ -36,6 +36,7 @@ import { Transfers } from './merchant-transfers.ts';
 import { MerchantStock } from './merchant-stock.ts';
 import { Sales } from './sales.ts';
 import { salesActor } from './sales-config.ts';
+import { requireCommercialCustomer, setClientServiceMode } from './client-service-mode.ts';
 const customerDataPrefix = '/api/customer-data/';
 const customerRead = /^(inventory(\/(products|stock|sellable|locations\/stock|movements|export\.csv|movements\/export\.csv))?|orders\/(read|export\.csv)|quadminds\/shipments\/[a-f0-9-]+\/proofs|customer-evidence\/[a-f0-9-]+)$/i;
 export function createApp(store: Database, tracking = new QuadMindsTracking(store), quad = new QuadOperations(store),diagnostics=new Diagnostics()) {
@@ -80,6 +81,9 @@ export function createApp(store: Database, tracking = new QuadMindsTracking(stor
     });
     app.use(express.json({ limit: '8mb' }));
     const auth = async (req: Request): Promise<Actor> => { const actor = await actorFromRequest(store, req, req.originalUrl.startsWith(customerDataPrefix) ? 'CUSTOMER' : undefined); ensure(actor, 'FORBIDDEN', 'Iniciá sesión para continuar.', 401); const context=requestContext.getStore();if(context){context.userId=actor.id;context.orgId=actor.orgId;} return actor; };
+    const commercialAuth = async (req: Request) => requireCommercialCustomer(await auth(req));
+    const customerCommercialWrite = (work: (actor: Actor, req: Request) => Promise<unknown>) =>
+        async (req: Request, res: Response) => res.json(await store.transaction(async () => work(await commercialAuth(req), req)));
     installLivePortal(app,store,auth);
     const loginAttempts = new WindowLimiter(20,60000);
     const userAttempts = new WindowLimiter(10,300000);
@@ -135,18 +139,18 @@ export function createApp(store: Database, tracking = new QuadMindsTracking(stor
     installCustomerAccess(app,store,auth);
     const transfers = new Transfers(store);
     const transferPath = customerDataPrefix + 'transfers';
-    app.get(transferPath,async(req,res)=>res.json(await transfers.board(await auth(req),false)));
-    app.post(transferPath+'/prepare',async(req,res)=>res.json(await transfers.prepare(await auth(req),req.body)));
-    for(const action of ['dispatch','cancel'])app.post(transferPath+'/:id/'+action,async(req,res)=>res.json(await transfers.dispatch(await auth(req),String(req.params.id),action==='cancel')));
+    app.get(transferPath,async(req,res)=>res.json(await transfers.board(await commercialAuth(req),false)));
+    app.post(transferPath+'/prepare',customerCommercialWrite((actor,req)=>transfers.prepare(actor,req.body)));
+    for(const action of ['dispatch','cancel'])app.post(transferPath+'/:id/'+action,customerCommercialWrite((actor,req)=>transfers.dispatch(actor,String(req.params.id),action==='cancel')));
     app.get('/api/inventory/transfers',async(req,res)=>res.json(await transfers.board(await auth(req),true)));
     app.post('/api/inventory/transfers/receive',async(req,res)=>res.json(await transfers.receive(await auth(req),req.body)));
     const merchant = new MerchantStock(store);
     app.get(customerDataPrefix + 'merchant/stock.xlsx', async (req,res) => {
-      const workbook = await merchant.workbook(await auth(req), req.query);
+      const workbook = await merchant.workbook(await commercialAuth(req), req.query);
       res.attachment('Inventario-propio.xlsx').send(workbook);
     });
-    app.post(customerDataPrefix + 'merchant/preview', async (req,res) => res.json(await merchant.preview(await auth(req),req.body)));
-    app.post(customerDataPrefix + 'merchant/save', async (req,res) => res.json(await merchant.save(await auth(req),req.body)));
+    app.post(customerDataPrefix + 'merchant/preview', async (req,res) => res.json(await merchant.preview(await commercialAuth(req),req.body)));
+    app.post(customerDataPrefix + 'merchant/save', customerCommercialWrite((actor,req)=>merchant.save(actor,req.body)));
     const sales = new Sales(store);
     const fiscal = new FiscalInvoices(store,sales);
     app.post('/api/integrations/nx06/orders/:id/invoice',async(req,res)=>{
@@ -155,23 +159,23 @@ export function createApp(store: Database, tracking = new QuadMindsTracking(stor
       res.json(await fiscal.issueSale(actor,z.uuid().parse(req.params.id)));
     });
     for (const prefix of ['/api/sales', customerDataPrefix + 'sales']) {
-      app.get(prefix, async (req,res) => res.json(await sales.list(await auth(req),req.query)));
-      app.get(prefix+'/:id', async (req,res) => res.json(await sales.get(await auth(req),String(req.params.id))));
+      app.get(prefix, async (req,res) => res.json(await sales.list(await commercialAuth(req),req.query)));
+      app.get(prefix+'/:id', async (req,res) => res.json(await sales.get(await commercialAuth(req),String(req.params.id))));
     }
     const checkout='/api/commerce';
     const checkoutActor=(req:Request)=>salesActor(store,req.headers.authorization,'CHECKOUT');
     app.get(checkout+'/catalog',async(req,res)=>res.json(await sales.catalog(await checkoutActor(req),req.query)));
     app.get(checkout+'/stock',async(req,res)=>res.json(await sales.stock(await checkoutActor(req),req.query)));
     app.get(checkout+'/coverage',async(req,res)=>res.json(sales.coverage(await checkoutActor(req),req.query)));
-    app.post(checkout+'/quotes',async(req,res)=>res.status(201).json(await sales.quote(await checkoutActor(req),req.body)));
-    app.post(checkout+'/quotes/:id/confirm',async(req,res)=>res.json(await sales.confirm(await checkoutActor(req),String(req.params.id),req.body)));
+    app.post(checkout+'/quotes',async(req,res)=>res.status(201).json(await store.transaction(async () => sales.quote(await checkoutActor(req),req.body))));
+    app.post(checkout+'/quotes/:id/confirm',async(req,res)=>res.json(await store.transaction(async () => sales.confirm(await checkoutActor(req),String(req.params.id),req.body))));
     app.get(checkout+'/orders/:id',async(req,res)=>res.json(await sales.get(await checkoutActor(req),String(req.params.id))));
-    app.post(checkout+'/orders/:id/cancel',async(req,res)=>res.json(await sales.cancel(await checkoutActor(req),String(req.params.id),req.body)));
+    app.post(checkout+'/orders/:id/cancel',async(req,res)=>res.json(await store.transaction(async () => sales.cancel(await checkoutActor(req),String(req.params.id),req.body))));
     app.post('/api/integrations/nx06/orders/:id/payment',async(req,res)=>{
       const actor=await salesActor(store,req.headers.authorization,'PAYMENT');
       res.json(await sales.verifyPayment(actor,String(req.params.id),req.body));
     });
-    app.post('/api/sales/:id/cancel', async (req,res) => res.json(await sales.cancel(await auth(req),String(req.params.id),req.body)));
+    app.post('/api/sales/:id/cancel', async (req,res) => res.json(await sales.cancel(await commercialAuth(req),String(req.params.id),req.body)));
     installInventoryRoutes(app,store,auth);
     installQuadOperationRoutes(app,store,auth,quad);
     // Inventory/customer read routes are registered above the internal-operation boundary.
@@ -210,6 +214,8 @@ export function createApp(store: Database, tracking = new QuadMindsTracking(stor
     const post = (path: string, schema: ZodType, work: (actor: Actor, b: any, req: Request) => unknown) => app.post(path, async (req, res) => res.json(await work(await auth(req), schema.parse(req.body), req)));
     post('/api/clients', schemas.client, async (a, b) => await domain.createClient(a, {...b,deliveryProvider:b.deliveryProvider??'NEXORA'}));
     post('/api/clients/:id', schemas.client, async (a,b,r)=>await domain.updateClient(a,String(r.params.id),b));
+    app.post('/api/clients/:id/service-mode',async(req,res)=>
+        res.json(await setClientServiceMode(store,await auth(req),String(req.params.id),req.body)));
     app.get('/api/clients/:id/removal',async(req,res)=>res.json(await clientRemovalPreview(store,await auth(req),String(req.params.id))));
     app.post('/api/clients/:id/delete',async(req,res)=>res.json(await removeClient(store,await auth(req),String(req.params.id),req.body,staffSessionToken(req))));
     app.post('/api/clients/:id/archive',async(req,res)=>res.json(await archiveClient(store,await auth(req),String(req.params.id),req.body)));

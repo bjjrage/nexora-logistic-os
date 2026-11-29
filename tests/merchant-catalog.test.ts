@@ -42,6 +42,7 @@ async function checkCatalog(t: TestContext, database: Database) {
   async function commerce(letter: string) {
     const {data:{id}} = await post('/api/clients', {name:'Comercio ' + letter});
     const username = 'qa-' + letter + '-' + suffix;
+    await database.run('UPDATE clients SET service_mode=? WHERE id=?','COMMERCIAL',id);
     await post('/api/customer-access', {clientId:id, name:letter, username, password});
     return {id, cookie:(await request('/api/customer/login', '', {username, password})).cookie};
   }

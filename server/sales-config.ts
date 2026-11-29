@@ -49,7 +49,8 @@ export async function salesActor(store:Database,authorization:string|undefined,k
     'FORBIDDEN','Integración no autorizada.',401);
   ensure(await store.one("SELECT id FROM users WHERE org_id=? AND id=? AND role='OPERATIONS' AND enabled=0",key.orgId,key.id),
     'FORBIDDEN','Integración no autorizada.',401);
-  ensure(await store.one('SELECT id FROM clients WHERE org_id=? AND id=? AND archived_at IS NULL',key.orgId,key.clientId),
+  const client = await store.one('SELECT service_mode FROM clients WHERE org_id=? AND id=? AND archived_at IS NULL',key.orgId,key.clientId);
+  ensure(client && (kind !== 'CHECKOUT' || client.service_mode === 'COMMERCIAL'),
     'FORBIDDEN','Integración no autorizada.',401);
   return {id:key.id,orgId:key.orgId,clientId:key.clientId,role:'OPERATIONS',name:'Integración comercial',driverId:null,
     integration:key.kind==='PAYMENT'?{kind:key.kind,provider:key.provider}:{kind:key.kind}};

@@ -1026,9 +1026,15 @@ export class Inventory {
     if(page.clientId)await this.client(actor,page.clientId,true);
     const clientId=actor.role==='CUSTOMER'?actor.clientId:page.clientId;
     ensure(actor.role!=='CUSTOMER'||clientId,'FORBIDDEN','Sesión sin cliente.',403);
+    const customer = actor.role === 'CUSTOMER' && actor.serviceMode === 'COMMERCIAL';
+    const logistics = actor.role === 'CUSTOMER' && !customer;
+    ensure(!logistics || !page.own, 'FORBIDDEN', 'Esta función requiere Comercial y fulfillment.', 403);
     const filters=['p.org_id=?'],args:any[]=[actor.orgId];if(clientId){filters.push('p.client_id=?');args.push(clientId);}
-    if(page.q){filters.push('(lower(p.sku) LIKE ? OR lower(p.name) LIKE ? OR lower(p.barcode) LIKE ? OR lower(p.variant_group) LIKE ? OR lower(p.variant) LIKE ?)');args.push(...Array(5).fill('%'+page.q.toLowerCase()+'%'));}
-    const customer = actor.role === 'CUSTOMER';
+    if (page.q) {
+      const fields = logistics ? ['sku','name','barcode'] : ['sku','name','barcode','variant_group','variant'];
+      filters.push('('+fields.map(field=>`lower(p.${field}) LIKE ?`).join(' OR ')+')');
+      args.push(...fields.map(()=>'%'+page.q.toLowerCase()+'%'));
+    }
     if (page.active) { filters.push('p.active=?'); args.push(Number(page.active)); }
     if (customer && page.own) {
       filters.push({all:'s.quantity IS NOT NULL', positive:'s.quantity>0', zero:'s.quantity=0'}[page.own]);
@@ -1036,7 +1042,7 @@ export class Inventory {
     const join = customer ? 'LEFT JOIN merchant_stock s ON s.product_id=p.id AND s.client_id=p.client_id AND s.org_id=p.org_id' : '';
     const fields = customer
       ? `p.*,s.quantity AS own_quantity,s.revision AS own_revision${page.own ? '' : `,${sellableQuantity} AS nexora_sellable`}`
-      : 'p.*';
+      : logistics ? 'p.id,p.org_id,p.client_id,p.sku,p.barcode,p.name,p.tracking,p.unit,p.weight_grams,p.volume_cm3,p.active,p.created_at,p.updated_at' : 'p.*';
     const from=`FROM inventory_products p ${join} WHERE ${filters.join(' AND ')}`;
     const total=Number((await this.store.one(`SELECT COUNT(*) AS n ${from}`,...args))?.n??0);
     const rows=await this.store.all(`SELECT ${fields} ${from} ORDER BY p.name,p.id LIMIT ? OFFSET ?`,...args,page.limit,page.offset);
@@ -1045,6 +1051,8 @@ export class Inventory {
   }
 
   async sellableStock(actor: InventoryActor, input: unknown) {
+    ensure(actor.role !== 'CUSTOMER' || actor.serviceMode === 'COMMERCIAL',
+      'FORBIDDEN', 'Esta función requiere Comercial y fulfillment.', 403);
     const {sku, clientId: requestedClient} = z.object({sku: nonEmpty.max(100), clientId: uuid.optional()}).strict().parse(input);
     const clientId = requestedClient ?? (actor.role === 'CUSTOMER' ? actor.clientId : undefined);
     this.readAccess(actor);
@@ -1087,7 +1095,7 @@ export class Inventory {
     ensure(products.length<=1&&units.length<=1,'VALIDATION_ERROR','El código identifica más de un producto o serie. Revisá el catálogo.',409);
     ensure(!products[0]||!units[0]||products[0].id===units[0].product_id,'VALIDATION_ERROR','El código coincide con un producto y una serie diferentes. Revisá el catálogo.',409);
     const product=products[0]??(units[0]?await this.product(actor,units[0].product_id,body.clientId):null);
-    return {product:product?{...camel(product),active:Boolean(product.active)}:null,unit:units[0]?camel(units[0]):null};
+    return {product:product?this.productView(actor,product):null,unit:units[0]?camel(units[0]):null};
   }
   async locationStockPage(actor:InventoryActor,input:unknown={}) {
     const page=z.object({clientId:uuid.optional(),limit:z.coerce.number().int().min(1).max(200).default(25),offset:z.coerce.number().int().min(0).max(1000000).default(0)}).parse(input);
@@ -1123,6 +1131,13 @@ export class Inventory {
     const total=Number((await this.store.one(`SELECT COUNT(*) AS n ${source}`,...args))?.n??0);
     const rows=await this.store.all(`SELECT x.id AS key,x.client_id,c.name AS client_name,x.product_id,p.sku,p.name AS product_name,x.serial,p.barcode,x.location_id,l.code AS location_code,l.name AS location_name,l.kind AS location_kind,x.quantity,p.unit,x.status,COALESCE(o.external_id,'—') AS order_reference ${source} ORDER BY p.sku,l.code,x.id LIMIT ? OFFSET ?`,...args,page.limit,page.offset);
     return {items:rows.map(camel),total,limit:page.limit,offset:page.offset};
+  }
+  private productView(actor: InventoryActor, row: Row) {
+    const product = { ...camel(row), active: Boolean(row.active) } as Row;
+    if (actor.role === 'CUSTOMER' && actor.serviceMode !== 'COMMERCIAL') {
+      for (const field of ['pricePyg','variantGroup','variant','description','saleTerms']) delete product[field];
+    }
+    return product;
   }
   async bootstrap(actor: InventoryActor, clientFilter?: string) {
     this.readAccess(actor);
@@ -1169,7 +1184,7 @@ export class Inventory {
     }
     const limits = { products: 1000, locations: 1000, balances: 1000, units: 1000, movements: 500 };
     const hasMore = { products: Number(productCount?.count??0)>limits.products, locations: Number(locationCount?.count??0)>limits.locations, balances: Number(balanceCount?.count??0)>limits.balances, units: Number(unitCount?.count ?? 0) > limits.units!, movements: Number(movementCount?.count ?? 0) > limits.movements };
-    return { products: products.map(row => ({ ...camel(row), active: Boolean(row.active) })), locations: locations.map(row => ({ ...camel(row), active: Boolean(row.active) })), balances: balances.map(camel), units: units.slice(0, 1000).map(camel), movements: movements.slice(0, 500).map(camel),
+    return { products: products.map(row => this.productView(actor,row)), locations: locations.map(row => ({ ...camel(row), active: Boolean(row.active) })), balances: balances.map(camel), units: units.slice(0, 1000).map(camel), movements: movements.slice(0, 500).map(camel),
       counts: { products: Number(productCount?.count ?? 0), locations: Number(locationCount?.count ?? 0), balances: Number(balanceCount?.count ?? 0), units: Number(unitCount?.count ?? 0), movements: Number(movementCount?.count ?? 0) }, limits, hasMore, totals, clientTotals };
   }
   async orders(actor: InventoryActor, clientFilter?: string,options:unknown={}) {

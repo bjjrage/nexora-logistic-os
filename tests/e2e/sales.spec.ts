@@ -47,6 +47,7 @@ test('NX-03: la API confirma y habilita el pedido, Chromium monitorea',async({pa
     await page.getByRole('button',{name:'Ingresar',exact:true}).click();
     await page.getByRole('button',{name:'Ventas',exact:true}).click();
     const {id:clientId}=await seed('/api/clients',{name:'Comercio QA'});
+    await store.run('UPDATE clients SET service_mode=? WHERE id=?','COMMERCIAL',clientId);
     await seed('/api/customer-access',{clientId,name:'Comercio QA',username:merchant,password});
     const {id:locationId}=await seed('/api/inventory/locations',{code:'CENTRAL',name:'Central QA',kind:'DEPOT'});
     const {id:productId}=await seed('/api/inventory/products',{clientId,sku:'FARO',name:'Faro de prueba',tracking:'QUANTITY'});
@@ -54,6 +55,7 @@ test('NX-03: la API confirma y habilita el pedido, Chromium monitorea',async({pa
     await store.run('UPDATE inventory_products SET price_pyg=? WHERE org_id=? AND id=?',100000,org,productId);
     const {id:otherClient}=await seed('/api/clients',{name:'Otro comercio QA'});
     const credentials=[];
+    await store.run('UPDATE clients SET service_mode=? WHERE id=?','COMMERCIAL',otherClient);
     for(const [kind,token,scope] of [['CHECKOUT',checkoutToken,clientId],['PAYMENT',paymentToken,clientId],['CHECKOUT',otherToken,otherClient]]) {
       const id=randomUUID();
       await store.run("INSERT INTO users(id,org_id,username,name,password_hash,role,enabled) VALUES(?,?,?,?,?,'OPERATIONS',0)",id,org,'integracion-'+id,'Integración QA','unused');

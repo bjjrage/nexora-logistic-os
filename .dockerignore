@@ -12,6 +12,8 @@
 !frontend/**
 !server/
 !server/**
+!shared/
+!shared/**
 !api/
 !api/**
 !deploy/

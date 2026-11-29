@@ -13,7 +13,6 @@ import TransferBoard from './TransferBoard';
 import CustomerProducts from './portal/CustomerProducts';
 import { customerData } from './api';
 import { usePortalRead, type CustomerPage } from './portal/customer-data';
-import './customer-portal.css';
 
 type CustomerUser = { id: string; name: string; clientId?: string | null };
 type Movement = {

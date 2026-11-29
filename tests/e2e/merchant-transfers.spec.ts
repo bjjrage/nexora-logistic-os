@@ -18,6 +18,7 @@ test('reserva, despacho y dos recepciones de un remito',async({page,browser})=>{
   try{
     await seed('/api/setup',{organizationName:'Prueba',timezone:'America/Asuncion',username:'qa-admin',password:'Prueba-12345'});
     const c=await seed('/api/clients',{name:'Comercio QA'});
+    await store.run('UPDATE clients SET service_mode=? WHERE id=?','COMMERCIAL',c.id);
     await seed('/api/customer-access',{clientId:c.id,name:'QA',username:'qa-cliente',password:'Prueba-12345'});
     const depot=await seed('/api/inventory/locations',{name:'Central QA',code:'CENTRAL',kind:'DEPOT'});
     const p=await seed('/api/inventory/products',{clientId:c.id,sku:'QA-01',name:'Libro',tracking:'QUANTITY'});

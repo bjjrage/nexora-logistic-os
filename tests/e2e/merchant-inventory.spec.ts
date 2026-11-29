@@ -22,7 +22,9 @@ test('el comercio carga, importa, filtra, edita y elimina su inventario', async 
     for (const suffix of ['a','b']) {
       const client = await send('/api/clients',{name:'Prueba '+suffix});
       expect(client.ok()).toBe(true);
-      expect((await send('/api/customer-access',{clientId:(await client.json()).id,username:'tienda-'+suffix,name:'Tienda '+suffix,password:'Prueba-12345'})).ok()).toBe(true);
+      const {id:clientId}=await client.json();
+      await db.run('UPDATE clients SET service_mode=? WHERE id=?','COMMERCIAL',clientId);
+      expect((await send('/api/customer-access',{clientId,username:'tienda-'+suffix,name:'Tienda '+suffix,password:'Prueba-12345'})).ok()).toBe(true);
     }
     for (const [tab,suffix] of [[page,'a'],[b,'b']] as const) {
       await tab.goto(origin+'/portal/#inventario/propio');

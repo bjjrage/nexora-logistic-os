@@ -23,6 +23,7 @@ test('NX-02: edición e importación comercial muestran solo el vendible NEXORA'
   try {
     await seed('/api/setup',{organizationName:'NEXORA QA',timezone:'America/Asuncion',username:'nx02-admin',password});
     const {id:clientId} = await seed('/api/clients',{name:'Comercio QA'});
+    await store.run('UPDATE clients SET service_mode=? WHERE id=?','COMMERCIAL',clientId);
     await seed('/api/customer-access',{clientId,name:'Comercio QA',username:'nx02-portal',password});
     const {id:productId} = await seed('/api/inventory/products',{clientId,sku:'FARO-NEGRO',name:'Faro portátil',tracking:'QUANTITY'});
     const {id:locationId} = await seed('/api/inventory/locations',{code:'CENTRAL',name:'Depósito Central',kind:'DEPOT'});
