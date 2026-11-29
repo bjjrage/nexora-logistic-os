@@ -23,6 +23,12 @@ try{
  GRANT EXECUTE ON FUNCTION auth.uid() TO anon,authenticated,service_role;
  CREATE TABLE IF NOT EXISTS public.test_migrations(version text PRIMARY KEY);`);
  await db.query(readFileSync('scripts/sql/tracking-worker-role.sql','utf8'));
+ // The previous development branch used internal version 29 for fiscal tables.
+ // Reconcile it before procurement 29; the filename ledger already knows the fiscal file.
+ await db.query('BEGIN');try {
+  await db.query(readFileSync('scripts/sql/reconcile-legacy-fiscal-29.sql','utf8'));
+  await db.query('COMMIT');
+ }catch(e){await db.query('ROLLBACK');throw e;}
  for(const file of readdirSync('supabase/migrations').filter(f=>f.endsWith('.sql')).sort()){
   if((await db.query('SELECT 1 FROM public.test_migrations WHERE version=$1',[file])).rowCount)continue;
   await db.query('BEGIN');try{

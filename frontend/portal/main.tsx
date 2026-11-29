@@ -8,7 +8,7 @@ import '../fonts.css';
 import '../styles.css';
 
 type Customer = { id: string; name: string; role: 'CUSTOMER'; clientId: string };
-const session = () => api<{ user: Customer | null }>('/api/customer/session');
+const session = (signal?: AbortSignal) => api<{ user: Customer | null }>('/api/customer/session', { signal });
 const post = (path: string, data: object = {}) => api(path, {
   method: 'POST',
   headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'logistics-os' },
@@ -39,6 +39,32 @@ function PortalApp() {
       window.removeEventListener('nexora:session-expired', expire);
     };
   }, []);
+
+  const accountId = user?.id;
+  useEffect(() => {
+    if (!accountId) return;
+    let pending: AbortController | undefined;
+    const revalidate = () => {
+      pending?.abort();
+      const controller = new AbortController();
+      pending = controller;
+      void session(controller.signal).then(result => {
+        if (!controller.signal.aborted && result.user?.id !== accountId) {
+          setError('');
+          setUser(result.user);
+        }
+      }).catch(() => {
+        // A failed network check does not invalidate a session. Protected reads surface their own errors.
+      });
+    };
+    window.addEventListener('hashchange', revalidate);
+    window.addEventListener('focus', revalidate);
+    return () => {
+      pending?.abort();
+      window.removeEventListener('hashchange', revalidate);
+      window.removeEventListener('focus', revalidate);
+    };
+  }, [accountId]);
 
   async function authenticate(event: FormEvent) {
     event.preventDefault();
@@ -71,7 +97,7 @@ function PortalApp() {
   }
 
   if (loading) return <main className="auth-shell"><section className="auth-card"><Brand /><p role="status">Cargando portal…</p></section></main>;
-  if (user) return <>{error && <p className="notice error" role="alert">{error}</p>}<CustomerPortal user={user} busy={busy} onLogout={logout} /></>;
+  if (user) return <>{error && <p className="notice error" role="alert">{error}</p>}<CustomerPortal key={user.id} user={user} busy={busy} onLogout={logout} /></>;
   return <main className="auth-shell"><section className="auth-card">
     <Brand />
     <h1>Portal de clientes</h1>

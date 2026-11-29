@@ -6,6 +6,7 @@ import {PostgresStore} from '../server/postgres.ts';
 import {createApp} from '../server/app.ts';
 import {hash} from '../server/auth.ts';
 import {Logistics} from '../server/domain.ts';
+import {clientRemovalPreview} from '../server/client-removal.ts';
 
 test('live Google portal: runtime permissions, administrative grant, persisted request, acceptance and isolation; rollback',async()=>{
   const store=new PostgresStore(process.env.DATABASE_URL??''),org=randomUUID(),otherOrg=randomUUID(),actorId=randomUUID(),token=randomBytes(32).toString('hex'),rollback=Error('PORTAL_QA_ROLLBACK');
@@ -37,6 +38,11 @@ test('live Google portal: runtime permissions, administrative grant, persisted r
       const accounts=await call('/api/customer-google-access');assert.equal(accounts.data.items.length,1);assert.equal(accounts.data.items[0].clientName,'Customer QA');
       const requestId=randomUUID();
       await store.run("INSERT INTO public.portal_shipping_requests(id,company_id,requested_by,reference,origin_text,destination_text,recipient_name,parcel_count) VALUES(?,?,?,?,?,?,?,?)",requestId,grant.data.companyId,identity.id,'WEB-QA','Asunción','Encarnación','Receiver QA',2);
+      const pendingPreview=await clientRemovalPreview(store,actor,client);
+      assert.equal(pendingPreview.hasHistory,true,'A portal request protects the client before it creates a shipment');
+      assert.equal(pendingPreview.blocked,true);
+      assert.equal((await store.one('SELECT purge_client(?,?,?,?,?) AS result',org,client,actorId,'Customer QA',token))?.result,'CLIENT_HAS_HISTORY');
+      assert.ok(await store.one('SELECT id FROM public.portal_shipping_requests WHERE id=?',requestId));
       const accepted=await call(`/api/customer-shipping-requests/${requestId}/accept`,{});assert.equal(accepted.status,200,JSON.stringify(accepted.data));
       const repeated=await call(`/api/customer-shipping-requests/${requestId}/accept`,{});assert.deepEqual(repeated.data,accepted.data);
       assert.equal((await store.one('SELECT COUNT(*) AS n FROM shipments WHERE org_id=?',org))?.n,1);

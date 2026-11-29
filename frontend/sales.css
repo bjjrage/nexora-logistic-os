@@ -1,0 +1,13 @@
+.sales-workspace { display:grid; gap:16px; }
+.sales-card { min-width:0; }
+.sales-card fieldset { border:0; padding:0; min-width:0; }
+.sales-fields,.sales-facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr)); gap:12px; }
+.sales-fields label { display:grid; gap:4px; }
+.sales-facts { margin-block:14px; }
+.sales-facts dt { color:var(--muted); font-size:12px; }
+.sales-facts dd { margin:3px 0 0; overflow-wrap:anywhere; }
+.sales-facts dd small { display:block; }
+.sales-action { margin-top:14px; }
+.sales-action .sales-fields { margin-bottom:8px; }
+.sales-customer-list details { padding:10px 0; border-top:1px solid var(--line); }
+.sales-customer-list summary { cursor:pointer; }

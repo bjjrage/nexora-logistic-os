@@ -254,6 +254,7 @@ test('CSV agrupa líneas de un pedido, rechaza encabezados contradictorios y con
 });
 
 test('preview valida fechas reales por fila, y el historial conserva errores sin guardar el origen', async (t) => {
+  t.mock.timers.enable({apis: ['Date'], now: new Date('2026-10-15T12:00:00.000Z')});
   const f = await fixture(t), commandId = randomUUID();
   const invalid = { ...orderBody(randomUUID(), f.clientId, f.product.id, 'BAD-DATE', 1), orderDate: undefined, date: '2026-99-99' };
   const preview = await f.inventory.previewImport(f.actor, { commandId, clientId: f.clientId, orders: [invalid] });
@@ -272,7 +273,14 @@ test('preview valida fechas reales por fila, y el historial conserva errores sin
     { ...orderBody(randomUUID(), f.clientId, f.product.id, 'VALID-DATE', 1), orderDate: undefined, date: '2026-10-15' },
   ] });
   assert.equal(success.imported, 1);
-  assert.equal((await f.inventory.importHistory(f.actor)).items[0].status, 'IMPORTED');
+  const runs = (await f.inventory.importHistory(f.actor)).items;
+  assert.equal(runs.length, 2);
+  assert.equal(new Set(runs.map(run => run.createdAt)).size, 1);
+  const importedRun = runs.find(run => run.commandId === successCommand);
+  assert.equal(importedRun?.id, success.importRunId);
+  assert.equal(importedRun?.status, 'IMPORTED');
+  assert.equal(importedRun?.acceptedCount, 1);
+  assert.equal(runs.find(run => run.commandId === commandId)?.status, 'REJECTED');
 });
 
 test('un fallo al guardar el historial revierte el lote y permite reintentar el mismo comando', async (t) => {

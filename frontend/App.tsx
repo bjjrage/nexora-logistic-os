@@ -22,6 +22,7 @@ import CompanyPanel from './CompanyPanel';
 import AccountRecovery from './AccountRecovery';
 const BillingPanel=lazy(()=>import('./BillingPanel'));
 const ProcurementPanel=lazy(()=>import('./ProcurementPanel'));
+const SalesPanel=lazy(()=>import('./SalesPanel'));
 import {api,type ApiProblem} from './api';
 import {reportClientError,sourcePosition} from './diagnostics';
 import PasswordReset from './PasswordReset';
@@ -142,7 +143,7 @@ type Bootstrap = {
   tracking: { status: string; message: string };
 };
 
-type Page = "home" | "shipments" | "routes" | "fleet" | "clients" | "tracking" | "inventory" | "orders" | "customerAccess" | "company" | "billing" | "procurement";
+type Page = "home" | "shipments" | "routes" | "fleet" | "clients" | "tracking" | "inventory" | "orders" | "customerAccess" | "company" | "billing" | "procurement" | "sales";
 const procurementModule = "proveedores-gastos";
 function initialPage(role: Role): Page {
   if (role === "DRIVER") return "routes";
@@ -603,6 +604,7 @@ function AppContent() {
       { id: "shipments", label: "Envíos", icon: <Package /> },
       { id: "routes", label: "Rutas", icon: <RouteIcon /> },
       { id: "tracking", label: "Tracking", icon: <Radio /> },
+      ...(role === "ADMIN" || role === "OPERATIONS" ? [{ id: "sales" as Page, label: "Ventas", icon: <ClipboardList /> }] : []),
       ...(role === "ADMIN" ? [{ id: "billing" as Page, label: "Facturación", icon: <ClipboardList /> },
         { id: "procurement" as Page, label: "Proveedores y Gastos", icon: <ReceiptText /> }] : []),
       ...(role === "ADMIN" ? [{ id: "company" as Page, label: "Empresa y equipo", icon: <Users /> }] : []),
@@ -658,6 +660,9 @@ function AppContent() {
           {page === "company" && role === "ADMIN" && <CompanyPanel onDepots={()=>{changePage("inventory");setInventoryEntry({clientId:"",view:"settings"});}} organization={bootstrap.organization} currentUserId={session.user.id} action={mutate} busy={pending} actionError={error} onFleet={()=>changePage('fleet')}/>}
           {page === "billing" && role === "ADMIN" && <Suspense fallback={<p role="status">Cargando facturación…</p>}><BillingPanel clients={bootstrap.clients}/></Suspense>}
           {page === "procurement" && role === "ADMIN" && <Suspense fallback={<p role="status">Cargando Proveedores y Gastos…</p>}><ProcurementPanel/></Suspense>}
+          {page === "sales" && (role === "ADMIN" || role === "OPERATIONS") && <Suspense fallback={<p role="status">Cargando ventas…</p>}>
+            <SalesPanel openOrder={(id,clientId,reference)=>{changePage('orders');setOrderEntry({id,clientId,reference});}}/>
+          </Suspense>}
           {page === "inventory" && !isDriver && <InventoryPanel key={inventoryEntry?inventoryEntry.clientId+':'+inventoryEntry.view:'inventory'} initialClientId={inventoryEntry?.clientId} initialView={inventoryEntry?.view} initialReceiptSeed={inventoryEntry?.seed} onReturnToOrder={inventoryEntry?.seed?.order?()=>{const order=inventoryEntry.seed!.order!;changePage('orders');setOrderEntry({id:order.orderId,reference:order.orderReference,clientId:order.clientId});}:undefined} onReturnToClient={inventoryEntry&&!inventoryEntry.seed?.order?(clientId)=>changePage('clients',clientId):undefined} section="inventory" role={role} clients={bootstrap.clients} companyName={bootstrap.organization.name} supportContacts={bootstrap.organization.supportContacts} onManageClients={()=>changePage('clients')} vehicles={bootstrap.vehicles} routes={bootstrap.routes} assignments={bootstrap.assignments} parcels={bootstrap.parcels} returns={bootstrap.returns} uploadEvidence={uploadEvidence} onRefresh={refreshBootstrap} />}
           {page === "orders" && !isDriver && <InventoryPanel key={orderEntry?.id??'orders'} initialOrder={orderEntry??undefined} initialClientId={orderEntry?.clientId} section="orders" role={role} clients={bootstrap.clients} companyName={bootstrap.organization.name} supportContacts={bootstrap.organization.supportContacts} onManageClients={()=>changePage('clients')} onOpenRoutes={(routeId)=>changePage('routes',routeId)} onReceiveStock={(order)=>{changePage('inventory');setInventoryEntry({clientId:order.clientId,view:'receive',seed:{token:crypto.randomUUID(),order}});}} vehicles={bootstrap.vehicles} routes={bootstrap.routes} assignments={bootstrap.assignments} parcels={bootstrap.parcels} returns={bootstrap.returns} uploadEvidence={uploadEvidence} onRefresh={refreshBootstrap} />}
           {page === "customerAccess" && role === "ADMIN" && <InventoryPanel section="customerAccess" role={role} clients={bootstrap.clients} companyName={bootstrap.organization.name} supportContacts={bootstrap.organization.supportContacts} onManageClients={()=>changePage('clients')} vehicles={bootstrap.vehicles} routes={bootstrap.routes} assignments={bootstrap.assignments} parcels={bootstrap.parcels} returns={bootstrap.returns} uploadEvidence={uploadEvidence} onRefresh={refreshBootstrap} />}
@@ -1416,7 +1421,7 @@ function canSendReturnToSender(state: string): boolean {
 
 function pageLabel(page: Page): string {
   const labels: Record<string, string> = { home: "Inicio", shipments: "Envíos", routes: "Rutas", fleet: "Flota", clients: "Clientes", company: "Empresa y equipo", tracking: "Tracking" };
-  return labels[page] ?? ({ inventory: "Inventario", orders: "Pedidos", customerAccess: "Accesos cliente", billing: "Facturación", procurement: "Proveedores y Gastos" } as Partial<Record<Page, string>>)[page] ?? page;
+  return labels[page] ?? ({ inventory: "Inventario", orders: "Pedidos", customerAccess: "Accesos cliente", billing: "Facturación", procurement: "Proveedores y Gastos", sales: "Ventas" } as Partial<Record<Page, string>>)[page] ?? page;
 }
 
 function errorMessage(value: unknown): string {

@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-import {api} from './api';
+import {api,customerData} from './api';
 import {Search} from 'lucide-react';
 import HelpTip from './HelpTip';
 import {movementLabels} from './customer-labels';
@@ -18,7 +18,7 @@ export default function CustomerMovements({revision}:{revision:number}) {
     const controller = new AbortController();
     setLoading(true);setError('');
     const timer = setTimeout(()=>{
-      void api<{items:Movement[];total:number}>('/api/inventory/movements?'+new URLSearchParams({limit:'25',offset:String(page*25),q:search}),{signal:controller.signal})
+      void api<{items:Movement[];total:number}>(customerData+'/inventory/movements?'+new URLSearchParams({limit:'25',offset:String(page*25),q:search}),{signal:controller.signal})
         .then(result=>{if(!controller.signal.aborted){setItems(result.items);setTotal(result.total);}})
         .catch(caught=>{if(!controller.signal.aborted){setItems([]);setError(caught instanceof Error?caught.message:'No se pudieron consultar los movimientos.');}})
         .finally(()=>{if(!controller.signal.aborted)setLoading(false);});
