@@ -27,4 +27,9 @@ test('order pagination and server search do not truncate later orders or leak an
  for(let i=0;i<27;i++)await inventory.createOrder(actor,{...command(),clientId:client,externalId:'ORDER-'+String(i).padStart(2,'0'),orderDate:'2026-10-17',destination:'QA',recipientName:'QA',lines:[{productId:product,quantity:1}]});
  const first=await inventory.orders(actor,undefined,{limit:25}),second=await inventory.orders(actor,undefined,{limit:25,offset:25});assert.equal(first.total,27);assert.equal(first.items.length,25);assert.equal(second.items.length,2);assert.equal(new Set([...first.items,...second.items].map(o=>o.id)).size,27);
  assert.equal((await inventory.orders(actor,undefined,{q:'ORDER-26'})).items.length,1);assert.equal((await inventory.orders({...actor,role:'CUSTOMER',clientId:foreign})).total,0);
+ assert.deepEqual(second.countsByStatus,{DRAFT:27});
+ const scoped=await inventory.orders(actor,client,{q:'ORDER-26',status:'IN_TRANSIT'});
+ assert.equal(scoped.total,0);
+ assert.deepEqual(scoped.countsByStatus,{DRAFT:1});
+ assert.deepEqual((await inventory.orders({...actor,role:'CUSTOMER',clientId:foreign})).countsByStatus,{});
 });

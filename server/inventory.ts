@@ -1195,14 +1195,18 @@ export class Inventory {
     const page=z.object({limit:z.coerce.number().int().min(1).max(200).default(50),offset:z.coerce.number().int().min(0).max(1000000).default(0),q:z.string().trim().max(200).default(''),status:z.enum(['','DRAFT','RESERVED','PARTIALLY_LOADED','LOADED','IN_TRANSIT','PARTIAL','DELIVERED','CANCELLED','EXCEPTION']).default('')}).parse(options);
     const predicates=['o.org_id=?',"NOT EXISTS(SELECT 1 FROM sales s WHERE s.org_id=o.org_id AND s.order_id=o.id AND s.state='AWAITING_PAYMENT')"],args:any[]=[actor.orgId];
     if(clientId){predicates.push('o.client_id=?');args.push(clientId);}
-    if(page.status){predicates.push('o.status=?');args.push(page.status);}
     if(page.q){predicates.push('(lower(o.external_id) LIKE ? OR lower(o.recipient_name) LIKE ? OR lower(o.destination) LIKE ? OR lower(o.recipient_phone) LIKE ? OR lower(c.name) LIKE ?)');args.push(...Array(5).fill('%'+page.q.toLowerCase()+'%'));}
-    const from=`FROM inventory_orders o JOIN clients c ON c.id=o.client_id AND c.org_id=o.org_id WHERE ${predicates.join(' AND ')}`;
-    const total=Number((await this.store.one(`SELECT COUNT(*) AS n ${from}`,...args))?.n??0);
+    const scope = `FROM inventory_orders o JOIN clients c ON c.id=o.client_id AND c.org_id=o.org_id WHERE ${predicates.join(' AND ')}`;
+    const grouped = await this.store.all(`SELECT o.status, COUNT(*) AS n ${scope} GROUP BY o.status`, ...args);
+    const countsByStatus: Record<string, number> = {};
+    for (const row of grouped) countsByStatus[row.status] = Number(row.n);
+    const total = page.status ? countsByStatus[page.status] ?? 0 : Object.values(countsByStatus).reduce((sum, count) => sum + count, 0);
+    const from = page.status ? scope + ' AND o.status=?' : scope;
+    if (page.status) args.push(page.status);
     const orders = await this.store.all(`SELECT o.*,c.name AS client_name ${from} ORDER BY o.order_date DESC,o.created_at DESC,o.id LIMIT ? OFFSET ?`,...args,page.limit,page.offset);
     const items: Row[] = [];
     for (const order of orders) items.push(await this.orderView(actor, order));
-    return { items,total,limit:page.limit,offset:page.offset,hasMore:page.offset+items.length<total };
+    return { items,total,countsByStatus,limit:page.limit,offset:page.offset,hasMore:page.offset+items.length<total };
   }
   async order(actor: InventoryActor, orderId: string) {
     this.readAccess(actor);
