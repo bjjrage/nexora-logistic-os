@@ -48,7 +48,7 @@ test('SQLite upgrades deployed main 29 without losing procurement records',async
   const before=db.prepare('SELECT * FROM procurement_parties').all();db.close();
   const upgraded=new Store(path);closeBeforeCleanup.push(()=>upgraded.close());
   assert.deepEqual(await upgraded.all('SELECT * FROM procurement_parties'),before);
-  assert.deepEqual((await upgraded.all('SELECT version FROM schema_migrations ORDER BY version')).map(row=>row.version),[...Array.from({length:27},(_,i)=>i+1),29,30,31]);
+  assert.deepEqual((await upgraded.all('SELECT version FROM schema_migrations ORDER BY version')).map(row=>row.version),[...Array.from({length:27},(_,i)=>i+1),29,30,31,32]);
   assert.deepEqual(await upgraded.all('SELECT * FROM fiscal_invoices'),[]);
   assert.deepEqual(await upgraded.all('PRAGMA foreign_key_check'),[]);
 });

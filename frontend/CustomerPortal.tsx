@@ -8,6 +8,7 @@ import HelpTip from './HelpTip';
 import StatCard from './StatCard';
 import { customerBadge, customerState, movementLabels } from './customer-labels';
 import CustomerOrders, { type CustomerOrder } from './portal/CustomerOrders';
+import ManuPanel from './portal/ManuPanel';
 import CustomerSales from './portal/CustomerSales';
 import TransferBoard from './TransferBoard';
 import CustomerProducts from './portal/CustomerProducts';
@@ -44,8 +45,8 @@ const sections: Record<Section, { title: string; help: string }> = {
   inicio: { title: 'Mi mercadería', help: 'Resumen de tu catálogo, stock NEXORA, pedidos y movimientos.' },
   productos: { title: 'Productos', help: 'Consultá el catálogo de tu comercio por producto, SKU o código de barras.' },
   inventario: { title: 'Inventario', help: 'Consultá el stock NEXORA y gestioná las cantidades de tu depósito propio.' },
-  conversaciones: { title: 'Conversaciones', help: 'La bandeja se habilitará con el motor de atención y los canales autorizados.' },
-  'mi-bot': { title: 'Mi bot', help: 'La activación requiere un bot para tu comercio, conocimiento y canales verificados.' },
+  conversaciones: { title: 'Conversaciones', help: 'Tomá una conversación para responder o devolvé la atención a MANU.' },
+  'mi-bot': { title: 'Mi bot', help: 'La pausa detiene las respuestas automáticas del comercio.' },
   pedidos: { title: 'Ventas/Pedidos', help: 'Consultá pedidos logísticos y sus comprobantes de entrega disponibles.' },
   configuracion: { title: 'Configuración', help: 'NEXORA gestiona la habilitación, la suspensión y la recuperación del acceso.' },
 };
@@ -66,15 +67,6 @@ function PortalNavigation({ section, mobile = false }: { section: Section; mobil
       </a>
     )}
   </nav>;
-}
-
-function Pending({ title, sections }: { title: string; sections: string[] }) {
-  return <section className="card customer-pending" aria-label={title}>
-    <div className="card-header"><h2>{title}</h2><span className="badge badge-neutral">Pendiente</span></div>
-    <ul className="customer-summary-list">
-      {sections.map(label => <li className="customer-summary-row" key={label}><strong>{label}</strong></li>)}
-    </ul>
-  </section>;
 }
 
 function RecentActivity({ stock, revision }: { stock: StockSummary | undefined; revision: number }) {
@@ -210,8 +202,7 @@ export default function CustomerPortal({ user, busy, onLogout }: Props) {
 
           </>}
           {view === 'inventario/movimientos' && <CustomerMovements revision={revision} />}
-          {view === 'conversaciones' && <Pending title="Bandeja" sections={['Conversaciones y atención', 'WhatsApp', 'Instagram', 'Messenger']} />}
-          {view === 'mi-bot' && <Pending title="Estado del bot" sections={['Conocimiento', 'Canales', 'Activación']} />}
+          {(view === 'conversaciones' || view === 'mi-bot') && <ManuPanel key={view} page={view} />}
           {view === 'pedidos' && <>
             <CustomerSales revision={revision} />
             <CustomerOrders revision={revision} />
@@ -225,7 +216,7 @@ export default function CustomerPortal({ user, busy, onLogout }: Props) {
               </dl>
               <button type="button" className="button button-secondary" onClick={onLogout} disabled={busy}><LogOut aria-hidden="true" />Cerrar sesión</button>
             </section>
-            <Pending title="Administración del comercio" sections={['Usuarios', 'Marca', 'Canales']} />
+            <ManuPanel page="configuracion" />
           </>}
         </>}
       </div>

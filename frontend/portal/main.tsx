@@ -1,6 +1,7 @@
 import { StrictMode, useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api } from '../api';
+import Buyer from './Buyer';
 import Brand from '../Brand';
 import CustomerPortal from '../CustomerPortal';
 import LogisticsPortal from './logistics/CustomerPortal';
@@ -122,15 +123,18 @@ function PortalApp() {
   </section></main>;
 }
 
-const isReset = () => new URLSearchParams(location.hash.slice(1)).has('restablecer');
+const portalHash = () => location.hash.slice(1);
 function PortalEntry() {
-  const [reset, setReset] = useState(isReset);
+  const [hash, setHash] = useState(portalHash);
   useEffect(() => {
-    const update = () => setReset(isReset());
+    const update = () => setHash(portalHash());
     window.addEventListener('hashchange', update);
     return () => window.removeEventListener('hashchange', update);
   }, []);
-  return reset ? <PasswordReset customer /> : <PortalApp />;
+  const params=new URLSearchParams(hash);
+  const product=params.get('producto');
+  if(product) return <Buyer key={product} product={product} />;
+  return params.has('restablecer') ? <PasswordReset customer /> : <PortalApp />;
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode><PortalEntry /></StrictMode>);

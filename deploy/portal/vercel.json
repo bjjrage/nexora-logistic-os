@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "git": {"deploymentEnabled": {"codex/nx04-manu-comercial": false}},
   "framework": null,
   "installCommand": "npm --prefix ../.. ci --include=dev",
   "buildCommand": "npm --prefix ../.. run build:portal",
@@ -19,6 +20,7 @@
     {"source": "/release.json", "headers": [{"key": "Cache-Control", "value": "no-store"}]}
   ],
   "rewrites": [
+    {"source": "/api/customer/manu/:path*", "destination": "https://nexora-logistic-production.up.railway.app/api/customer/manu/:path*"},
     {"source": "/api/customer/login", "destination": "https://nexora-logistic-production.up.railway.app/api/customer/login"},
     {"source": "/api/customer/session", "destination": "https://nexora-logistic-production.up.railway.app/api/customer/session"},
     {"source": "/api/customer/logout", "destination": "https://nexora-logistic-production.up.railway.app/api/customer/logout"},

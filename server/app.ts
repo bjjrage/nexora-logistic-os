@@ -34,6 +34,10 @@ import {FiscalInvoices,installFiscalInvoiceRoutes} from './fiscal-invoices.ts';
 import { clientErrorKinds, reportClientError, reportServerError } from './sentry.ts';
 import { Transfers } from './merchant-transfers.ts';
 import { MerchantStock } from './merchant-stock.ts';
+import { ProductLinks } from './manu-links.ts';
+import { Manu } from './manu.ts';
+import { searchCommercialKnowledge } from './commercial-knowledge.ts';
+import { resolveCommercialCoverage } from './commercial-coverage.ts';
 import { Sales } from './sales.ts';
 import { salesActor } from './sales-config.ts';
 import { requireCommercialCustomer, setClientServiceMode } from './client-service-mode.ts';
@@ -52,6 +56,7 @@ export function createApp(store: Database, tracking = new QuadMindsTracking(stor
     app.use((req, _res, next) => {
         if (req.path.startsWith(customerDataPrefix)) {
             const path = req.path.slice(customerDataPrefix.length);
+            if (path.startsWith('manu/')) return next();
             if (path === 'transfers' && req.method === 'GET' || req.method === 'POST' && /^transfers\/(prepare|[a-f0-9-]{36}\/(dispatch|cancel))$/.test(path)) return next();
             if (['GET','HEAD'].includes(req.method) && /^sales(?:\/[a-f0-9-]{36})?$/.test(path)) return next();
             if (req.method === 'GET' && path === 'merchant/stock.xlsx') return next();
@@ -164,6 +169,28 @@ export function createApp(store: Database, tracking = new QuadMindsTracking(stor
     }
     const checkout='/api/commerce';
     const checkoutActor=(req:Request)=>salesActor(store,req.headers.authorization,'CHECKOUT');
+    const manu=new Manu(store,sales);
+    const panel=customerDataPrefix+'manu';
+    const productLinks=new ProductLinks(manu);
+    app.post(panel+'/links',customerCommercialWrite((a,req)=>productLinks.issue(a,req.body)));
+    const buyer='/api/customer/manu';
+    const bearer=(req:Request)=>(req.headers.authorization??'').replace(/^Bearer /,'');
+    const openLimit=new WindowLimiter(30,60000);
+    app.post(buyer+'/open',async(req,res)=>{
+      ensure(openLimit.allow(req.ip??'local'),'RATE_LIMIT','Esperá antes de abrir otro enlace.',429);
+      res.json(await productLinks.open(bearer(req)));
+    });
+    app.get(buyer+'/product',async(req,res)=>res.json(await productLinks.read(bearer(req))));
+    app.post(buyer+'/events',async(req,res)=>res.json(await productLinks.send(bearer(req),req.body)));
+    app.get(panel+'/settings',async(req,res)=>res.json(await manu.dashboard(await commercialAuth(req))));
+    app.post(panel+'/settings',customerCommercialWrite((a,req)=>manu.configure(a,req.body)));
+    app.get(panel+'/threads',async(req,res)=>res.json(await manu.threads(await commercialAuth(req))));
+    app.get(panel+'/threads/:id',async(req,res)=>res.json(await manu.messages(await commercialAuth(req),String(req.params.id))));
+    app.post(panel+'/threads/:id',customerCommercialWrite((a,req)=>manu.control(a,String(req.params.id),req.body)));
+    app.get(checkout+'/manu/knowledge',async(req,res)=>res.json(await searchCommercialKnowledge(store,await checkoutActor(req),String(req.query.q??'').slice(0,200))));
+    app.post(checkout+'/manu/coverage',async(req,res)=>res.json(await resolveCommercialCoverage(sales,await checkoutActor(req),req.body)));
+    app.get(checkout+'/manu/threads/:id',async(req,res)=>res.json(await manu.messages(await checkoutActor(req),String(req.params.id))));
+    app.post(checkout+'/manu/threads/:id',async(req,res)=>res.json(await manu.receive(await checkoutActor(req),String(req.params.id),req.body)));
     app.get(checkout+'/catalog',async(req,res)=>res.json(await sales.catalog(await checkoutActor(req),req.query)));
     app.get(checkout+'/stock',async(req,res)=>res.json(await sales.stock(await checkoutActor(req),req.query)));
     app.get(checkout+'/coverage',async(req,res)=>res.json(sales.coverage(await checkoutActor(req),req.query)));

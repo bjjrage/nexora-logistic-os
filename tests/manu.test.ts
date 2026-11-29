@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import test from 'node:test';
+import {Store} from '../server/db.ts';
+import {Manu} from '../server/manu.ts';
+import {Sales} from '../server/sales.ts';
+import {CommercialBudget} from '../server/commercial-budget.ts';
+import {seedManuQA} from './support/manu-qa.ts';
+
+test('MANU separa conversaciones, toma humana y presupuesto entre comercios',async t=>{
+  const store=new Store(':memory:');
+  t.after(()=>store.close());
+  const [a,b]=await seedManuQA(store);
+  const manu=new Manu(store,new Sales(store));
+  const config=await manu.settings(a.actor);
+  await store.transaction(()=>manu.configure(a.actor,{name:config.name,business:'',tone:'',instructions:'',active:false,monthlyCents:1,revision:config.revision}));
+  const thread=randomUUID();
+  const event={type:'message',id:randomUUID(),message:'Ayuda con mi pedido'};
+  await manu.receive(a.actor,thread,event);
+  await manu.receive(a.actor,thread,event);
+  await assert.rejects(manu.messages(b.actor,thread),{code:'NOT_FOUND'});
+  await store.transaction(()=>manu.control(a.actor,thread,{type:'control',human:true}));
+  await store.transaction(()=>manu.control(a.actor,thread,{type:'reply',id:randomUUID(),message:'Te atiende el comercio A'}));
+  const result=await manu.messages(a.actor,thread);
+  assert.equal(result.human,1);
+  assert.deepEqual(result.messages.map(m=>m.role),['user','human']);
+  const month=(await new CommercialBudget(store,a.actor).summary()).month;
+  await store.run('INSERT INTO manu_usage(id,org_id,client_id,month,reserved_nanos) VALUES(?,?,?,?,?)',randomUUID(),a.actor.orgId,a.actor.clientId,month,9_500_000);
+  const budget=new CommercialBudget(store,a.actor);
+  const reservations=await Promise.allSettled([budget.reserve(1000),budget.reserve(1000)]);
+  assert.equal(reservations.filter(r=>r.status==='fulfilled').length,1);
+  const accepted=reservations.find(r=>r.status==='fulfilled')!;
+  await budget.settle(accepted.value,1000,50);
+  assert.equal((await budget.summary()).committedUsd,0.009625);
+  assert.equal((await new CommercialBudget(store,b.actor).summary()).committedUsd,0);
+});
