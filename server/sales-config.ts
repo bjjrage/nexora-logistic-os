@@ -10,6 +10,7 @@ const scope = z.object({orgId:z.uuid(),clientId:z.uuid()});
 const identity = scope.extend({id:z.uuid(),tokenHash:z.string().regex(/^[a-f0-9]{64}$/)});
 const credential = z.discriminatedUnion('kind',[
   identity.extend({kind:z.literal('CHECKOUT')}).strict(),
+  identity.extend({kind:z.literal('FISCAL')}).strict(),
   identity.extend({kind:z.literal('PAYMENT'),provider}).strict(),
 ]);
 const policy = scope.extend({
@@ -18,7 +19,7 @@ const policy = scope.extend({
 }).strict();
 export type SalesPolicy = z.infer<typeof policy>;
 export interface SalesActor extends Actor {
-  integration?: {kind:'CHECKOUT'} | {kind:'PAYMENT';provider:string};
+  integration?: {kind:'CHECKOUT'|'FISCAL'} | {kind:'PAYMENT';provider:string};
 }
 
 function configured<T>(schema:z.ZodType<T>, raw:string|undefined):T|undefined {
@@ -38,7 +39,7 @@ export function salesPolicy(orgId:string,clientId:string) {
   if (new Set(match.zones.map(zone=>zone.code)).size===match.zones.length) return match;
 }
 
-export async function salesActor(store:Database,authorization:string|undefined,kind:'CHECKOUT'|'PAYMENT'):Promise<SalesActor> {
+export async function salesActor(store:Database,authorization:string|undefined,kind:'CHECKOUT'|'PAYMENT'|'FISCAL'):Promise<SalesActor> {
   const credentials=configured(z.array(credential),process.env.NEXORA_SALES_CREDENTIALS);
   const token=/^Bearer ([A-Za-z0-9_-]{43,128})$/.exec(authorization??'')?.[1];
   const digest=Buffer.from(hash(token??''),'hex');

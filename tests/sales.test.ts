@@ -9,7 +9,11 @@ import {Inventory} from '../server/inventory.ts';
 import {MerchantStock} from '../server/merchant-stock.ts';
 import {PostgresStore} from '../server/postgres.ts';
 import {ReservedDispatch} from '../server/reserved-dispatch.ts';
-import type {SalesActor} from '../server/sales-config.ts';
+import {salesActor,type SalesActor} from '../server/sales-config.ts';
+import {hash} from '../server/auth.ts';
+import {createApp} from '../server/app.ts';
+import {FiscalInvoices} from '../server/fiscal-invoices.ts';
+import {fiscalTestConfig,mockFiscalProvider,result} from './support/fiscal-fixture.ts';
 import {Sales} from '../server/sales.ts';
 
 const command = () => ({commandId:randomUUID()});
@@ -98,6 +102,56 @@ async function exercise(t:TestContext,store:Database) {
   assert.equal((await sales.verifyPayment(paymentActor,sale.id,payment)).paymentState,'VERIFIED');
   assert.equal((await sales.verifyPayment(paymentActor,sale.id,payment)).orderId,sale.orderId);
   assert.equal((await dispatch.queue(actor,date)).orders.some(item=>item.id===sale.orderId),true);
+  const fiscalPrincipal=crypto.randomUUID();
+  await store.run("INSERT INTO users(id,org_id,username,name,password_hash,role,enabled) VALUES(?,?,?,?,?,'OPERATIONS',0)",
+    fiscalPrincipal,orgId,'fiscal-qa-'+fiscalPrincipal,'Fiscal QA','unused');
+  const fiscalToken=Buffer.alloc(32,17).toString('base64url');
+  const priorKeys=process.env.NEXORA_SALES_CREDENTIALS;
+  t.after(()=>{if(priorKeys===undefined)delete process.env.NEXORA_SALES_CREDENTIALS;else process.env.NEXORA_SALES_CREDENTIALS=priorKeys;});
+  process.env.NEXORA_SALES_CREDENTIALS=JSON.stringify([{kind:'FISCAL',id:fiscalPrincipal,orgId,clientId:a.id,tokenHash:hash(fiscalToken)}]);
+  const fiscalActor=await salesActor(store,'Bearer '+fiscalToken,'FISCAL');
+  await assert.rejects(salesActor(store,'Bearer '+fiscalToken,'CHECKOUT'),{code:'FORBIDDEN'});
+  fiscalTestConfig(t,orgId);
+  let sent=0;
+  const provider=mockFiscalProvider({create:async(_number,draft)=>{
+    sent++;
+    assert.equal(draft.clientId,a.id);
+    assert.equal(draft.receiver.name,'Comprador QA');
+    assert.equal(draft.lines.length,2);
+    assert.equal(draft.lines[0].unitPrice,100000);
+    assert.equal(draft.lines[1].unitPrice,15000);
+    return result;
+  }});
+  const fiscal=new FiscalInvoices(store,sales,()=>provider);
+  await assert.rejects(fiscal.issueSale(fiscalActor,sale.id),{code:'FISCAL_SALE_DATA_REQUIRED'});
+  await fiscal.setSaleData(actor,sale.id,{
+    receiver:{kind:'CI',number:'1234567'},presence:2,paymentType:1,
+    lines:[{productId:faro.productId,vatRate:10,unit:77}],freight:{vatRate:5,unit:77},
+  });
+  const snapshot=await fiscal.panelSale(actor,sale.id);
+  assert.equal(snapshot.total,115000);
+  const requests=await Promise.all([fiscal.panelIssue(actor,snapshot.id,snapshot.revision),fiscal.issueSale(fiscalActor,sale.id)]);
+  assert.equal(requests[0].id,requests[1].id);
+  assert.equal(sent,1);
+  assert.equal((await fiscal.read(actor,snapshot.id)).state,'GENERATED');
+  await assert.rejects(fiscal.issueSale({...fiscalActor,clientId:b.id},sale.id),{code:'NOT_FOUND'});
+  assert.equal((await sales.get(actor,sale.id)).orderId,sale.orderId);
+  assert.equal((await sales.get(actor,sale.id)).paymentReference,'REF-QA-1');
+  assert.equal(Number((await store.one('SELECT COUNT(*) AS n FROM inventory_orders WHERE org_id=?',orgId))!.n),1);
+  assert.equal((await inventory.sellableStock(customer,{sku:'FARO'})).sellable,0);
+  const httpServer=createApp(store).listen(0,'127.0.0.1');
+  t.after(()=>{httpServer.closeAllConnections();return new Promise<void>(resolve=>httpServer.close(()=>resolve()));});
+  await new Promise<void>(resolve=>httpServer.once('listening',resolve));
+  const address=httpServer.address();
+  assert(address && typeof address!=='string');
+  const path='http://127.0.0.1:'+address.port+'/api/integrations/nx06/orders/'+sale.id+'/invoice';
+  const headers={'Content-Type':'application/json','X-Requested-With':'logistics-os'};
+  assert.equal((await fetch(path,{method:'POST',headers,body:'{}'})).status,401);
+  const authorized={...headers,Authorization:'Bearer '+fiscalToken};
+  assert.equal((await fetch(path,{method:'POST',headers:authorized,body:'{"totalPyg":1}'})).status,400);
+  const retry=await fetch(path,{method:'POST',headers:authorized,body:'{}'});
+  assert.equal(retry.status,200);
+  assert.deepEqual(await retry.json(),{id:snapshot.id,saleId:sale.id,state:'GENERATED',number:requests[0].number,cdc:result.cdc,lotId:result.lotId});
   const cancelled=await sales.cancel(actor,sale.id,{...command(),reason:'Cancelación QA antes de carga'});
   assert.deepEqual([cancelled.state,cancelled.paymentState,cancelled.operationalState],['CANCELLED','REFUND_PENDING','CANCELLED']);
   assert.equal((await inventory.sellableStock(customer,{sku:'FARO'})).sellable,1);

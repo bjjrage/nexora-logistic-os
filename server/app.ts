@@ -26,6 +26,7 @@ import {reconcileInventory} from './reconciliation.ts';
 import {PasswordRecovery} from './password-recovery.ts';
 import {latestParcelAssignment} from './driver-access.ts';
 import {installBillingRoutes} from './billing.ts';
+import {FiscalInvoices,installFiscalInvoiceRoutes} from './fiscal-invoices.ts';
 import { clientErrorKinds, reportClientError, reportServerError } from './sentry.ts';
 import { Transfers } from './merchant-transfers.ts';
 import { MerchantStock } from './merchant-stock.ts';
@@ -143,6 +144,12 @@ export function createApp(store: Database, tracking = new QuadMindsTracking(stor
     app.post(customerDataPrefix + 'merchant/preview', async (req,res) => res.json(await merchant.preview(await auth(req),req.body)));
     app.post(customerDataPrefix + 'merchant/save', async (req,res) => res.json(await merchant.save(await auth(req),req.body)));
     const sales = new Sales(store);
+    const fiscal = new FiscalInvoices(store,sales);
+    app.post('/api/integrations/nx06/orders/:id/invoice',async(req,res)=>{
+      const actor=await salesActor(store,req.headers.authorization,'FISCAL');
+      z.object({}).strict().parse(req.body??{});
+      res.json(await fiscal.issueSale(actor,z.uuid().parse(req.params.id)));
+    });
     for (const prefix of ['/api/sales', customerDataPrefix + 'sales']) {
       app.get(prefix, async (req,res) => res.json(await sales.list(await auth(req),req.query)));
       app.get(prefix+'/:id', async (req,res) => res.json(await sales.get(await auth(req),String(req.params.id))));
@@ -173,6 +180,7 @@ export function createApp(store: Database, tracking = new QuadMindsTracking(stor
     app.get('/api/company',async(req,res)=>res.json(await new CompanyAdministration(store).read(await auth(req))));
     app.post('/api/company/test-mode',async(req,res)=>res.json(await new CompanyAdministration(store).setTestMode(await auth(req),req.body)));
     installBillingRoutes(app,store,auth);
+    installFiscalInvoiceRoutes(app,fiscal,auth);
     app.post('/api/company',async(req,res)=>res.json(await new CompanyAdministration(store).update(await auth(req),req.body)));
     app.post('/api/users/:id/delete',async(req,res)=>res.json(await new CompanyAdministration(store).remove(await auth(req),String(req.params.id),req.body)));
     app.post('/api/users/:id/access',async(req,res)=>res.json(await new CompanyAdministration(store).setAccess(await auth(req),String(req.params.id),req.body)));
