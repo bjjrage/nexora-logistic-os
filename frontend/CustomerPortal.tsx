@@ -15,7 +15,7 @@ import CustomerProducts from './portal/CustomerProducts';
 import { customerData } from './api';
 import { usePortalRead, type CustomerPage } from './portal/customer-data';
 
-type CustomerUser = { id: string; name: string; clientId?: string | null };
+type CustomerUser = { commercialPortal?: boolean; id: string; name: string; clientId?: string | null };
 type Movement = {
   id: string; productId?: string; action: string; quantity: number; createdAt: string;
   fromLocationName?: string | null; toLocationName?: string | null;
@@ -58,9 +58,9 @@ function currentView(): View {
   return navigation.find(item => item.id === hash)?.id ?? 'inicio';
 }
 
-function PortalNavigation({ section, mobile = false }: { section: Section; mobile?: boolean }) {
+function PortalNavigation({ section, commercial, mobile = false }: { section: Section; commercial?: boolean; mobile?: boolean }) {
   return <nav className={mobile ? 'mobile-nav' : 'nav-list'} aria-label={mobile ? 'Navegación móvil' : 'Navegación del cliente'}>
-    {navigation.map(({ id, label, mobile: shortLabel, icon: Icon }) =>
+    {navigation.filter(item=>commercial || (item.id!=='mi-bot' && item.id!=='conversaciones')).map(({ id, label, mobile: shortLabel, icon: Icon }) =>
       <a className={'nav-link' + (section === id ? ' active' : '')} key={id} href={'#' + id} aria-label={mobile && shortLabel !== label ? label + ' · ' + shortLabel : label}
         aria-current={section === id ? 'page' : undefined}>
         <span className="nav-icon" aria-hidden="true"><Icon /></span>{mobile ? shortLabel : label}
@@ -108,7 +108,8 @@ function RecentActivity({ stock, revision }: { stock: StockSummary | undefined; 
 }
 
 export default function CustomerPortal({ user, busy, onLogout }: Props) {
-  const [view, setView] = useState(currentView);
+  const [requestedView, setView] = useState(currentView);
+  const view = !user.commercialPortal && (requestedView==='conversaciones' || requestedView==='mi-bot') ? 'inicio' : requestedView;
   const [stockFilter, setStockFilter] = useState<CustomerStockFilter>('');
   const [locationFilter, setLocationFilter] = useState<ClientLocation | null>(null);
   const [revision, setRevision] = useState(0);
@@ -151,8 +152,8 @@ export default function CustomerPortal({ user, busy, onLogout }: Props) {
 
   return <div className="app-shell customer-workspace">
     <aside className="sidebar" aria-label="Panel del cliente">
-      <div className="brand"><Brand /><span className="brand-caption">Panel Cliente</span></div>
-      <PortalNavigation section={section} />
+      <div className="brand"><Brand /><span className="brand-caption">{user.commercialPortal?'Panel Comercial':'Panel Mayorista'}</span></div>
+      <PortalNavigation section={section} commercial={user.commercialPortal} />
       <div className="sidebar-footer">
         <div className="user-chip"><span className="avatar">{user.name.slice(0, 1).toUpperCase()}</span><span><strong>{user.name}</strong><small>Cliente</small></span></div>
         {showGlobalLogout && <button type="button" className="text-button signout" onClick={onLogout} disabled={busy}><LogOut aria-hidden="true" />Cerrar sesión</button>}
@@ -216,11 +217,11 @@ export default function CustomerPortal({ user, busy, onLogout }: Props) {
               </dl>
               <button type="button" className="button button-secondary" onClick={onLogout} disabled={busy}><LogOut aria-hidden="true" />Cerrar sesión</button>
             </section>
-            <ManuPanel page="configuracion" />
+            {user.commercialPortal && <ManuPanel page="configuracion" />}
           </>}
         </>}
       </div>
     </main>
-    <PortalNavigation section={section} mobile />
+    <PortalNavigation section={section} commercial={user.commercialPortal} mobile />
   </div>;
 }

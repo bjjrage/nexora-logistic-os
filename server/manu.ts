@@ -4,6 +4,7 @@ import type { Database } from './database.ts';
 import { ensure } from './errors.ts';
 import type { SalesActor } from './sales-config.ts';
 import type { Sales } from './sales.ts';
+import { requireCommercialPortal } from './client-service-mode.ts';
 import { commercialReply } from './commercial-bot.ts';
 import { resolveCommercialCoverage } from './commercial-coverage.ts';
 
@@ -86,6 +87,7 @@ export class Manu {
     z.uuid().parse(id);
     const e=event.parse(input);
     const received=await this.store.transaction(async()=>{
+      await requireCommercialPortal(this.store,a);
       const config=await this.settings(a,true);
       await this.store.run('INSERT INTO manu_threads(org_id,client_id,id,updated_at) VALUES(?,?,?,?) ON CONFLICT(org_id,client_id,id) DO NOTHING',...scope(a),id,time());
       const state=(await this.store.one('SELECT * FROM manu_threads WHERE '+thread,...scope(a),id))!;
@@ -127,7 +129,8 @@ export class Manu {
       await this.store.transaction(async()=>{
         const current=await this.settings(a,true);
         const state=await this.store.one('SELECT human,revision FROM manu_threads WHERE '+thread,...scope(a),id);
-        if(current.active && current.revision===received.config!.revision && !state?.human && state?.revision===received.revision)
+        const access=await this.store.one("SELECT commercial_portal FROM clients WHERE org_id=? AND id=? AND service_mode='COMMERCIAL' AND archived_at IS NULL",...scope(a));
+        if(access?.commercial_portal===1 && current.active && current.revision===received.config!.revision && !state?.human && state?.revision===received.revision)
           await this.append(a,id,e.id,'assistant',result.message);
       });
     }

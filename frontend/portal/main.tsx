@@ -12,7 +12,7 @@ import PasswordReset from '../PasswordReset';
 import '../fonts.css';
 import '../styles.css';
 
-type Customer = { id: string; name: string; role: 'CUSTOMER'; clientId: string; serviceMode: ServiceMode };
+type Customer = { id: string; name: string; role: 'CUSTOMER'; clientId: string; serviceMode: ServiceMode; commercialPortal?: boolean };
 const session = (signal?: AbortSignal) => api<{ user: Customer | null }>('/api/customer/session', { signal });
 const post = (path: string, data: object = {}) => api(path, {
   method: 'POST',
@@ -47,6 +47,7 @@ function PortalApp() {
 
   const accountId = user?.id;
   const serviceMode = user?.serviceMode;
+  const commercialPortal = user?.commercialPortal;
   useEffect(() => {
     if (!accountId) return;
     let pending: AbortController | undefined;
@@ -55,7 +56,7 @@ function PortalApp() {
       const controller = new AbortController();
       pending = controller;
       void session(controller.signal).then(result => {
-        if (!controller.signal.aborted && (result.user?.id !== accountId || result.user?.serviceMode !== serviceMode)) {
+        if (!controller.signal.aborted && (result.user?.id !== accountId || result.user?.serviceMode !== serviceMode || result.user?.commercialPortal !== commercialPortal)) {
           setError('');
           setUser(result.user);
         }
@@ -70,7 +71,7 @@ function PortalApp() {
       window.removeEventListener('hashchange', revalidate);
       window.removeEventListener('focus', revalidate);
     };
-  }, [accountId, serviceMode]);
+  }, [accountId, serviceMode, commercialPortal]);
 
   async function authenticate(event: FormEvent) {
     event.preventDefault();

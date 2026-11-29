@@ -14,6 +14,7 @@ export interface Actor {
     clientId?: string | null;
     isSuperAdmin?: boolean;
     serviceMode?: ServiceMode;
+    commercialPortal?: boolean;
 }
 export const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 export function passwordHash(password: string) {
@@ -46,8 +47,8 @@ export async function actorFromRequest(store: Database, req: Request, scope?: 'S
     const user = staffToken && await store.one('SELECT u.id,u.org_id,u.name,u.role,u.driver_id,CASE WHEN EXISTS(SELECT 1 FROM org_owners o WHERE o.org_id=u.org_id AND o.user_id=u.id) THEN 1 ELSE 0 END AS is_super_admin FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.enabled=1', hash(staffToken), new Date().toISOString());
     if(user) return { id: user.id, orgId: user.org_id, name: user.name, role: user.role, driverId: user.driver_id, clientId:null, isSuperAdmin:!!user.is_super_admin };
     const customerToken = scope === 'STAFF' ? null : sessionToken(req, true);
-    const account=customerToken && await store.one('SELECT a.id,a.org_id,a.name,a.client_id,c.service_mode FROM customer_sessions s JOIN customer_accounts a ON a.id=s.account_id JOIN clients c ON c.id=a.client_id AND c.org_id=a.org_id WHERE s.token_hash=? AND s.expires_at>? AND a.enabled=1 AND c.archived_at IS NULL',hash(customerToken),new Date().toISOString());
-    return account ? {id:account.id,orgId:account.org_id,name:account.name,role:'CUSTOMER',driverId:null,clientId:account.client_id,serviceMode:account.service_mode==='COMMERCIAL'?'COMMERCIAL':'LOGISTICS'} : null;
+    const account=customerToken && await store.one('SELECT a.id,a.org_id,a.name,a.client_id,c.service_mode,c.commercial_portal FROM customer_sessions s JOIN customer_accounts a ON a.id=s.account_id JOIN clients c ON c.id=a.client_id AND c.org_id=a.org_id WHERE s.token_hash=? AND s.expires_at>? AND a.enabled=1 AND c.archived_at IS NULL',hash(customerToken),new Date().toISOString());
+    return account ? {id:account.id,orgId:account.org_id,name:account.name,role:'CUSTOMER',driverId:null,clientId:account.client_id,serviceMode:account.service_mode==='COMMERCIAL'?'COMMERCIAL':'LOGISTICS',commercialPortal:account.service_mode==='COMMERCIAL' && account.commercial_portal===1} : null;
 }
 export async function createSession(store: Database, userId: string, res: Response, customer=false) {
     const token = randomBytes(32).toString('hex');

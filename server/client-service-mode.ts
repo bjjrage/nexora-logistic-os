@@ -37,8 +37,28 @@ export async function setClientServiceMode(store: Database, actor: Actor, client
             ensure(!transfer && !sale, 'INVALID_TRANSITION',
                 'Resolvé los traslados, ventas o reembolsos pendientes antes de cambiar la modalidad.', 409);
         }
-        await store.run('UPDATE clients SET service_mode=? WHERE org_id=? AND id=?', serviceMode, actor.orgId, id);
+        await store.run('UPDATE clients SET service_mode=?,commercial_portal=0 WHERE org_id=? AND id=?', serviceMode, actor.orgId, id);
         return { id, serviceMode, state };
     });
     return { id:result.id, serviceMode:result.serviceMode };
+}
+
+export async function requireCommercialPortal(store: Database, actor: Actor) {
+    ensure(actor.clientId, 'FORBIDDEN', 'Se requiere un comercio.', 403);
+    const client = await store.one("SELECT commercial_portal FROM clients WHERE org_id=? AND id=? AND archived_at IS NULL AND service_mode='COMMERCIAL'", actor.orgId, actor.clientId);
+    ensure(client?.commercial_portal === 1, 'FORBIDDEN', 'Portal comercial sin habilitar.', 403);
+    return actor;
+}
+
+export async function setCommercialPortal(store: Database, actor: Actor, clientId: string, body: unknown) {
+    authorize(actor, ['ADMIN']);
+    const id = z.uuid().parse(clientId);
+    const {enabled, commandId = randomUUID()} = z.object({enabled:z.boolean(),commandId:z.uuid().optional()}).strict().parse(body);
+    return new Logistics(store).command(actor, 'client.commercial_portal', {id,enabled,commandId}, ['ADMIN'], async () => {
+        const client = await store.one('SELECT service_mode,commercial_portal FROM clients WHERE org_id=? AND id=? AND archived_at IS NULL', actor.orgId, id);
+        ensure(client, 'NOT_FOUND', 'Cliente no disponible.', 404);
+        ensure(!enabled || client.service_mode === 'COMMERCIAL', 'INVALID_TRANSITION', 'Seleccioná Comercial y fulfillment antes de habilitar este panel.', 409);
+        await store.run('UPDATE clients SET commercial_portal=? WHERE org_id=? AND id=?', Number(enabled), actor.orgId, id);
+        return {id, commercialPortal:enabled, state:{before:client.commercial_portal===1,after:enabled}};
+    });
 }

@@ -5,7 +5,7 @@ import { Logistics } from '../../server/domain.ts';
 import { Inventory } from '../../server/inventory.ts';
 import { Manu } from '../../server/manu.ts';
 import { Sales } from '../../server/sales.ts';
-import { setClientServiceMode } from '../../server/client-service-mode.ts';
+import { setClientServiceMode, setCommercialPortal } from '../../server/client-service-mode.ts';
 
 export async function seedManuQA(store:Database) {
   const orgId=randomUUID(), id=randomUUID();
@@ -20,6 +20,7 @@ export async function seedManuQA(store:Database) {
     const name='Comercio QA '+label;
     const {id:clientId}=await domain.createClient(admin,{...command(),name});
     await setClientServiceMode(store,admin,clientId,{serviceMode:'COMMERCIAL'});
+    await setCommercialPortal(store,admin,clientId,{enabled:true});
     const principal=randomUUID(), token=randomBytes(32).toString('base64url'),password=randomBytes(20).toString('base64url');
     const username='qa-'+label.toLowerCase()+'-'+orgId.slice(0,8);
     await store.run("INSERT INTO users(id,org_id,username,name,password_hash,role,enabled) VALUES(?,?,?,?,?,'OPERATIONS',0)",principal,orgId,'qa-'+principal,'Integración QA','disabled');

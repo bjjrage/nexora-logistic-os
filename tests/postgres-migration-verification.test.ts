@@ -6,7 +6,7 @@ test('PostgreSQL startup requires panel, sales, procurement 29, fiscal 30 and se
   const verify = (versions: number[]) => PostgresStore.prototype.verify.call({
     all: async () => versions.map(version => ({ version })),
   } as unknown as PostgresStore);
-  const integrated = [...Array.from({length:27},(_,index)=>index+1),29,30,31,32];
+  const integrated = [...Array.from({length:27},(_,index)=>index+1),29,30,31,32,33];
   await verify(integrated);
   // Neither the deployed main schema nor the old fiscal development ledger is ready.
   await assert.rejects(verify([...integrated.slice(0,23),29]), /migraciones esperadas/);

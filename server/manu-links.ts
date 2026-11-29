@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { hash,type Actor } from './auth.ts';
 import { ensure } from './errors.ts';
 import type { Manu } from './manu.ts';
+import { requireCommercialPortal } from './client-service-mode.ts';
 import { merchantCheckout } from './sales-config.ts';
 
 const token=z.string().regex(/^[A-Za-z0-9_-]{43}$/);
@@ -29,6 +30,7 @@ export class ProductLinks {
     const row=await this.manu.store.one('SELECT * FROM manu_links WHERE digest=? AND expires_at>?',hash(token.parse(key)),new Date().toISOString());
     ensure(row && Boolean(row.thread_id)===session,'NOT_FOUND','Enlace vencido o inválido.',404);
     const actor=await merchantCheckout(this.manu.store,row.org_id,row.client_id,row.integration_id);
+    await requireCommercialPortal(this.manu.store,actor);
     return {row,actor};
   }
   async open(key:string){

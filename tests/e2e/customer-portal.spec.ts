@@ -54,7 +54,10 @@ test('Clientes → Depósito habilita, suspende y reactiva un portal de consulta
     };
     await send('/api/setup',{organizationName:'Nexora portal QA',timezone:'America/Asuncion',username:'qa-admin',password:'Portal-QA-Admin-2026!'});
     const a=(await send('/api/clients',{name:'Mayorista A'})).id,b=(await send('/api/clients',{name:'Mayorista B'})).id;
-    for(const clientId of [a,b]) await store.run('UPDATE clients SET service_mode=? WHERE id=?','COMMERCIAL',clientId);
+    for(const clientId of [a,b]) {
+      await send('/api/clients/'+clientId+'/service-mode',{serviceMode:'COMMERCIAL'});
+      await send('/api/clients/'+clientId+'/commercial-portal',{enabled:true});
+    }
     const location=(await send('/api/inventory/locations',{code:'CENTRAL-QA',name:'Depósito Central',kind:'DEPOT'})).id;
     const north=(await send('/api/inventory/locations',{code:'NORTE-QA',name:'Depósito Norte',kind:'DEPOT'})).id;
     const privateLocation=(await send('/api/inventory/locations',{code:'PRIVADO-QA',name:'Depósito exclusivo B',kind:'DEPOT'})).id;
@@ -275,6 +278,19 @@ test('Clientes → Depósito habilita, suspende y reactiva un portal de consulta
     await customer.getByLabel('Contraseña',{exact:true}).fill('Portal-QA-A-2026!');
     await customer.getByRole('button',{name:'Ingresar',exact:true}).click();
     await expect(customer.getByRole('heading',{name:'Asistente',exact:true})).toBeVisible();
+    const portalPath=origin+'/api/customer-data/manu/settings';
+    await page.getByRole('button',{name:'Ficha',exact:true}).click();
+    await page.getByRole('button',{name:'Volver a Mayorista',exact:true}).click();
+    await expect(page.getByRole('button',{name:'Habilitar panel comercial',exact:true})).toBeVisible();
+    expect((await customer.request.get(portalPath)).status()).toBe(403);
+    expect((await customer.request.get(origin+'/api/customer-data/inventory')).status()).toBe(200);
+    await customer.reload();
+    await expect(customer.getByRole('link',{name:'Mi bot',exact:true})).toHaveCount(0);
+    await page.getByRole('button',{name:'Habilitar panel comercial',exact:true}).click();
+    await expect(page.getByRole('button',{name:'Volver a Mayorista',exact:true})).toBeVisible();
+    await customer.reload();
+    await expect(customer.getByRole('heading',{name:'Asistente',exact:true})).toBeVisible();
+    await page.getByRole('button',{name:'Depósito',exact:true}).click();
     await account.getByRole('button',{name:'Restablecer acceso',exact:true}).click();
     const recovery=account.getByLabel('Enlace privado de recuperación',{exact:true});
     await expect(recovery).toBeVisible();

@@ -2,7 +2,7 @@
 
 ## Operación
 
-El panel comercial usa la sesión de cliente existente. Mi bot configura identidad, tono, instrucciones y activación. Configuración muestra el límite mensual, los tokens confirmados y el importe reservado cuando el proveedor todavía no entregó una medición. El límite inicial es USD 0.
+Administración asigna el panel en Clientes → ficha → Modalidad de servicio → Habilitar panel comercial. Ambos perfiles usan la misma dirección de ingreso. Las cuentas de mayoristas conservan su acceso y el panel Comercial habilita MANU y la compra por enlace. Mi bot configura identidad, tono, instrucciones y activación. Configuración muestra el límite mensual, los tokens confirmados y el importe reservado cuando el proveedor todavía no entregó una medición. El límite inicial es USD 0.
 
 Conversaciones permite tomar la atención, responder y devolverla a MANU. El servidor vuelve a validar el estado antes de publicar una respuesta de Luna. La bandeja y la página de compra permiten actualizar la conversación.
 
@@ -21,4 +21,4 @@ Mestiza permanece como origen de solo lectura. De AutoLeadBot se adaptó el cont
 
 ## QA privada
 
-Compilar con `npm run build:portal`. Con Nominatim local y la credencial inyectada en el proceso, `node scripts/nx04-qa.ts` abre el portal en el puerto 3054 y crea dos comercios sintéticos. Los accesos y datos quedan en `.local/nx04-qa`. Las tarifas y geometrías sintéticas están limitadas a QA. Los polígonos INE piloto requieren aprobación para uso operativo.
+Compilar con `npm run build:portal`. Con Nominatim local y la credencial inyectada en el proceso, `node scripts/nx04-qa.ts` abre un selector local sin contraseña en `http://127.0.0.1:3054/__qa` y crea dos comercios sintéticos. El selector pertenece al servidor privado de QA. Los accesos y datos quedan en `.local/nx04-qa`. Las tarifas y geometrías sintéticas están limitadas a QA. Los polígonos INE piloto requieren aprobación para uso operativo.
