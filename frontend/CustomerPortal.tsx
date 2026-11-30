@@ -8,13 +8,14 @@ import HelpTip from './HelpTip';
 import StatCard from './StatCard';
 import { customerBadge, customerState, movementLabels } from './customer-labels';
 import CustomerOrders, { type CustomerOrder } from './portal/CustomerOrders';
+import ManuPanel from './portal/ManuPanel';
 import CustomerSales from './portal/CustomerSales';
 import TransferBoard from './TransferBoard';
 import CustomerProducts from './portal/CustomerProducts';
 import { customerData } from './api';
 import { usePortalRead, type CustomerPage } from './portal/customer-data';
 
-type CustomerUser = { id: string; name: string; clientId?: string | null };
+type CustomerUser = { commercialPortal?: boolean; id: string; name: string; clientId?: string | null };
 type Movement = {
   id: string; productId?: string; action: string; quantity: number; createdAt: string;
   fromLocationName?: string | null; toLocationName?: string | null;
@@ -44,8 +45,8 @@ const sections: Record<Section, { title: string; help: string }> = {
   inicio: { title: 'Mi mercadería', help: 'Resumen de tu catálogo, stock NEXORA, pedidos y movimientos.' },
   productos: { title: 'Productos', help: 'Consultá el catálogo de tu comercio por producto, SKU o código de barras.' },
   inventario: { title: 'Inventario', help: 'Consultá el stock NEXORA y gestioná las cantidades de tu depósito propio.' },
-  conversaciones: { title: 'Conversaciones', help: 'La bandeja se habilitará con el motor de atención y los canales autorizados.' },
-  'mi-bot': { title: 'Mi bot', help: 'La activación requiere un bot para tu comercio, conocimiento y canales verificados.' },
+  conversaciones: { title: 'Conversaciones', help: 'Tomá una conversación para responder o devolvé la atención a MANU.' },
+  'mi-bot': { title: 'MANU Comercial', help: 'La pausa detiene la asistencia de MANU. La venta por formulario sigue disponible.' },
   pedidos: { title: 'Ventas/Pedidos', help: 'Consultá pedidos logísticos y sus comprobantes de entrega disponibles.' },
   configuracion: { title: 'Configuración', help: 'NEXORA gestiona la habilitación, la suspensión y la recuperación del acceso.' },
 };
@@ -57,24 +58,15 @@ function currentView(): View {
   return navigation.find(item => item.id === hash)?.id ?? 'inicio';
 }
 
-function PortalNavigation({ section, mobile = false }: { section: Section; mobile?: boolean }) {
+function PortalNavigation({ section, commercial, mobile = false }: { section: Section; commercial?: boolean; mobile?: boolean }) {
   return <nav className={mobile ? 'mobile-nav' : 'nav-list'} aria-label={mobile ? 'Navegación móvil' : 'Navegación del cliente'}>
-    {navigation.map(({ id, label, mobile: shortLabel, icon: Icon }) =>
+    {navigation.filter(item=>commercial || (item.id!=='mi-bot' && item.id!=='conversaciones')).map(({ id, label, mobile: shortLabel, icon: Icon }) =>
       <a className={'nav-link' + (section === id ? ' active' : '')} key={id} href={'#' + id} aria-label={mobile && shortLabel !== label ? label + ' · ' + shortLabel : label}
         aria-current={section === id ? 'page' : undefined}>
         <span className="nav-icon" aria-hidden="true"><Icon /></span>{mobile ? shortLabel : label}
       </a>
     )}
   </nav>;
-}
-
-function Pending({ title, sections }: { title: string; sections: string[] }) {
-  return <section className="card customer-pending" aria-label={title}>
-    <div className="card-header"><h2>{title}</h2><span className="badge badge-neutral">Pendiente</span></div>
-    <ul className="customer-summary-list">
-      {sections.map(label => <li className="customer-summary-row" key={label}><strong>{label}</strong></li>)}
-    </ul>
-  </section>;
 }
 
 function RecentActivity({ stock, revision }: { stock: StockSummary | undefined; revision: number }) {
@@ -116,7 +108,8 @@ function RecentActivity({ stock, revision }: { stock: StockSummary | undefined; 
 }
 
 export default function CustomerPortal({ user, busy, onLogout }: Props) {
-  const [view, setView] = useState(currentView);
+  const [requestedView, setView] = useState(currentView);
+  const view = !user.commercialPortal && (requestedView==='conversaciones' || requestedView==='mi-bot') ? 'inicio' : requestedView;
   const [stockFilter, setStockFilter] = useState<CustomerStockFilter>('');
   const [locationFilter, setLocationFilter] = useState<ClientLocation | null>(null);
   const [revision, setRevision] = useState(0);
@@ -159,8 +152,8 @@ export default function CustomerPortal({ user, busy, onLogout }: Props) {
 
   return <div className="app-shell customer-workspace">
     <aside className="sidebar" aria-label="Panel del cliente">
-      <div className="brand"><Brand /><span className="brand-caption">Panel Cliente</span></div>
-      <PortalNavigation section={section} />
+      <div className="brand"><Brand /><span className="brand-caption">{user.commercialPortal?'Panel Comercial':'Panel Mayorista'}</span></div>
+      <PortalNavigation section={section} commercial={user.commercialPortal} />
       <div className="sidebar-footer">
         <div className="user-chip"><span className="avatar">{user.name.slice(0, 1).toUpperCase()}</span><span><strong>{user.name}</strong><small>Cliente</small></span></div>
         {showGlobalLogout && <button type="button" className="text-button signout" onClick={onLogout} disabled={busy}><LogOut aria-hidden="true" />Cerrar sesión</button>}
@@ -172,7 +165,7 @@ export default function CustomerPortal({ user, busy, onLogout }: Props) {
         {showGlobalLogout && <div className="topbar-meta"><button type="button" className="text-button mobile-signout" onClick={onLogout} disabled={busy}>Salir</button></div>}
       </header>
       <div className="content">
-        <div className="page-heading">
+        {(view!=='mi-bot'||!user.clientId)&&<div className="page-heading">
           <div className="help-label"><h1>{title}</h1><HelpTip label={title}>{sections[section].help}</HelpTip></div>
           {user.clientId && canRefresh && <div className="heading-actions">
             {view === 'inicio' && <a className="button button-primary" href="#inventario/propio"><Boxes aria-hidden="true" />Gestionar mi depósito</a>}
@@ -181,7 +174,7 @@ export default function CustomerPortal({ user, busy, onLogout }: Props) {
               <RefreshCw aria-hidden="true" />Actualizar
             </button>
           </div>}
-        </div>
+        </div>}
         {!user.clientId ? <div className="notice error" role="alert">Esta cuenta no tiene un cliente asociado. Contactá al equipo de Nexora.</div> : <>
           {section === 'inventario' && <nav className="workspace-tabs customer-tabs" aria-label="Vistas de inventario">
             <a className="button" href="#inventario" aria-current={view === 'inventario' ? 'page' : undefined}>Stock NEXORA</a>
@@ -201,7 +194,7 @@ export default function CustomerPortal({ user, busy, onLogout }: Props) {
           </>}
           {view === 'inicio' && <RecentActivity stock={stock} revision={revision} />}
           {view === 'inventario/envios' && <TransferBoard />}
-          {(view === 'productos' || view === 'inventario/propio') && <CustomerProducts key={view} own={view === 'inventario/propio'}
+          {(view === 'productos' || view === 'inventario/propio') && <CustomerProducts key={view} own={view === 'inventario/propio'} commercial={user.commercialPortal}
             revision={revision} refresh={() => setRevision(v => v + 1)} />}
           {view === 'inventario' && <>
             <CustomerStock key={stockFilter + ':' + (locationFilter?.id ?? '')} revision={revision} status={stockFilter}
@@ -210,14 +203,13 @@ export default function CustomerPortal({ user, busy, onLogout }: Props) {
 
           </>}
           {view === 'inventario/movimientos' && <CustomerMovements revision={revision} />}
-          {view === 'conversaciones' && <Pending title="Bandeja" sections={['Conversaciones y atención', 'WhatsApp', 'Instagram', 'Messenger']} />}
-          {view === 'mi-bot' && <Pending title="Estado del bot" sections={['Conocimiento', 'Canales', 'Activación']} />}
+          {(view === 'conversaciones' || view === 'mi-bot') && <ManuPanel key={view} page={view} />}
           {view === 'pedidos' && <>
             <CustomerSales revision={revision} />
             <CustomerOrders revision={revision} />
           </>}
           {view === 'configuracion' && <>
-            <section className="card customer-account">
+            <section className={'card customer-account'+(user.commercialPortal?' manu-account':'')}>
               <div className="card-header"><h2>Mi acceso</h2><span className="badge badge-success">Activa</span></div>
               <dl>
                 <div><dt>Usuario</dt><dd>{user.name}</dd></div>
@@ -225,11 +217,11 @@ export default function CustomerPortal({ user, busy, onLogout }: Props) {
               </dl>
               <button type="button" className="button button-secondary" onClick={onLogout} disabled={busy}><LogOut aria-hidden="true" />Cerrar sesión</button>
             </section>
-            <Pending title="Administración del comercio" sections={['Usuarios', 'Marca', 'Canales']} />
+            {user.commercialPortal && <ManuPanel page="configuracion" />}
           </>}
         </>}
       </div>
     </main>
-    <PortalNavigation section={section} mobile />
+    <PortalNavigation section={section} commercial={user.commercialPortal} mobile />
   </div>;
 }

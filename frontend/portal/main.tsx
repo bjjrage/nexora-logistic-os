@@ -1,6 +1,7 @@
 import { StrictMode, useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api } from '../api';
+import Buyer from './Buyer';
 import Brand from '../Brand';
 import CustomerPortal from '../CustomerPortal';
 import LogisticsPortal from './logistics/CustomerPortal';
@@ -11,7 +12,7 @@ import PasswordReset from '../PasswordReset';
 import '../fonts.css';
 import '../styles.css';
 
-type Customer = { id: string; name: string; role: 'CUSTOMER'; clientId: string; serviceMode: ServiceMode };
+type Customer = { id: string; name: string; role: 'CUSTOMER'; clientId: string; serviceMode: ServiceMode; commercialPortal?: boolean };
 const session = (signal?: AbortSignal) => api<{ user: Customer | null }>('/api/customer/session', { signal });
 const post = (path: string, data: object = {}) => api(path, {
   method: 'POST',
@@ -46,6 +47,7 @@ function PortalApp() {
 
   const accountId = user?.id;
   const serviceMode = user?.serviceMode;
+  const commercialPortal = user?.commercialPortal;
   useEffect(() => {
     if (!accountId) return;
     let pending: AbortController | undefined;
@@ -54,7 +56,7 @@ function PortalApp() {
       const controller = new AbortController();
       pending = controller;
       void session(controller.signal).then(result => {
-        if (!controller.signal.aborted && (result.user?.id !== accountId || result.user?.serviceMode !== serviceMode)) {
+        if (!controller.signal.aborted && (result.user?.id !== accountId || result.user?.serviceMode !== serviceMode || result.user?.commercialPortal !== commercialPortal)) {
           setError('');
           setUser(result.user);
         }
@@ -69,7 +71,7 @@ function PortalApp() {
       window.removeEventListener('hashchange', revalidate);
       window.removeEventListener('focus', revalidate);
     };
-  }, [accountId, serviceMode]);
+  }, [accountId, serviceMode, commercialPortal]);
 
   async function authenticate(event: FormEvent) {
     event.preventDefault();
@@ -122,15 +124,18 @@ function PortalApp() {
   </section></main>;
 }
 
-const isReset = () => new URLSearchParams(location.hash.slice(1)).has('restablecer');
+const portalHash = () => location.hash.slice(1);
 function PortalEntry() {
-  const [reset, setReset] = useState(isReset);
+  const [hash, setHash] = useState(portalHash);
   useEffect(() => {
-    const update = () => setReset(isReset());
+    const update = () => setHash(portalHash());
     window.addEventListener('hashchange', update);
     return () => window.removeEventListener('hashchange', update);
   }, []);
-  return reset ? <PasswordReset customer /> : <PortalApp />;
+  const params=new URLSearchParams(hash);
+  const product=params.get('producto');
+  if(product) return <Buyer key={product} product={product} />;
+  return params.has('restablecer') ? <PasswordReset customer /> : <PortalApp />;
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode><PortalEntry /></StrictMode>);

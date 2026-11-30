@@ -47,10 +47,22 @@ export async function salesActor(store:Database,authorization:string|undefined,k
   const key=matches?.length===1 ? matches[0] : undefined;
   ensure(token && key?.kind===kind && credentials?.filter(item=>item.id===key.id).length===1,
     'FORBIDDEN','Integración no autorizada.',401);
+  return resolveIntegration(store,key);
+}
+
+// Match the server-side checkout principal again for every signed-in merchant or product link.
+export async function merchantCheckout(store:Database,orgId:string,clientId:string,integrationId?:string) {
+  const credentials=configured(z.array(credential),process.env.NEXORA_SALES_CREDENTIALS);
+  const keys=credentials?.filter(k=>k.kind==='CHECKOUT' && k.orgId===orgId && k.clientId===clientId && (!integrationId || k.id===integrationId));
+  ensure(keys?.length===1 && credentials?.filter(k=>k.id===keys[0].id).length===1,'FORBIDDEN','Falta una integración checkout vigente para el comercio.',403);
+  return resolveIntegration(store,keys[0]);
+}
+
+async function resolveIntegration(store:Database,key:z.infer<typeof credential>):Promise<SalesActor> {
   ensure(await store.one("SELECT id FROM users WHERE org_id=? AND id=? AND role='OPERATIONS' AND enabled=0",key.orgId,key.id),
     'FORBIDDEN','Integración no autorizada.',401);
   const client = await store.one('SELECT service_mode FROM clients WHERE org_id=? AND id=? AND archived_at IS NULL',key.orgId,key.clientId);
-  ensure(client && (kind !== 'CHECKOUT' || client.service_mode === 'COMMERCIAL'),
+  ensure(client && (key.kind !== 'CHECKOUT' || client.service_mode === 'COMMERCIAL'),
     'FORBIDDEN','Integración no autorizada.',401);
   return {id:key.id,orgId:key.orgId,clientId:key.clientId,role:'OPERATIONS',name:'Integración comercial',driverId:null,
     integration:key.kind==='PAYMENT'?{kind:key.kind,provider:key.provider}:{kind:key.kind}};

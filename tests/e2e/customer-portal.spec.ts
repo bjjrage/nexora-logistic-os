@@ -54,7 +54,10 @@ test('Clientes → Depósito habilita, suspende y reactiva un portal de consulta
     };
     await send('/api/setup',{organizationName:'Nexora portal QA',timezone:'America/Asuncion',username:'qa-admin',password:'Portal-QA-Admin-2026!'});
     const a=(await send('/api/clients',{name:'Mayorista A'})).id,b=(await send('/api/clients',{name:'Mayorista B'})).id;
-    for(const clientId of [a,b]) await store.run('UPDATE clients SET service_mode=? WHERE id=?','COMMERCIAL',clientId);
+    for(const clientId of [a,b]) {
+      await send('/api/clients/'+clientId+'/service-mode',{serviceMode:'COMMERCIAL'});
+      await send('/api/clients/'+clientId+'/commercial-portal',{enabled:true});
+    }
     const location=(await send('/api/inventory/locations',{code:'CENTRAL-QA',name:'Depósito Central',kind:'DEPOT'})).id;
     const north=(await send('/api/inventory/locations',{code:'NORTE-QA',name:'Depósito Norte',kind:'DEPOT'})).id;
     const privateLocation=(await send('/api/inventory/locations',{code:'PRIVADO-QA',name:'Depósito exclusivo B',kind:'DEPOT'})).id;
@@ -176,12 +179,14 @@ test('Clientes → Depósito habilita, suspende y reactiva un portal de consulta
 
     for(const [label,subheading,file] of [
       ['Conversaciones','Bandeja','conversaciones'],
-      ['Mi bot','Estado del bot','mi-bot'],
+      ['Mi bot','MANU Comercial','mi-bot'],
       ['Configuración','Mi acceso','configuracion'],
     ]){
       await mobileNav.getByRole('link',{name:label}).click();
       await expect(other.getByRole('heading',{name:subheading,exact:true})).toBeVisible();
-      await expect(other.getByText('Pendiente',{exact:true})).toBeVisible();
+      if(file==='conversaciones') await expect(other.getByRole('navigation',{name:'Lista de conversaciones',exact:true})).toBeVisible();
+      else if(file==='mi-bot') await expect(other.getByRole('region',{name:'Indicadores de MANU'})).toBeVisible();
+      else await expect(other.getByRole('button',{name:'Guardar límite',exact:true})).toBeVisible();
       expect(await other.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
       await other.screenshot({path:'.local/nx01-'+file+'-movil.png',fullPage:true});
     }
@@ -273,7 +278,20 @@ test('Clientes → Depósito habilita, suspende y reactiva un portal de consulta
     await customer.getByLabel('Usuario',{exact:true}).fill('persona-a');
     await customer.getByLabel('Contraseña',{exact:true}).fill('Portal-QA-A-2026!');
     await customer.getByRole('button',{name:'Ingresar',exact:true}).click();
-    await expect(customer.getByRole('heading',{name:'Estado del bot',exact:true})).toBeVisible();
+    await expect(customer.getByRole('heading',{name:'MANU Comercial',exact:true})).toBeVisible();
+    const portalPath=origin+'/api/customer-data/manu/settings';
+    await page.getByRole('button',{name:'Ficha',exact:true}).click();
+    await page.getByRole('button',{name:'Volver a Mayorista',exact:true}).click();
+    await expect(page.getByRole('button',{name:'Habilitar panel comercial',exact:true})).toBeVisible();
+    expect((await customer.request.get(portalPath)).status()).toBe(403);
+    expect((await customer.request.get(origin+'/api/customer-data/inventory')).status()).toBe(200);
+    await customer.reload();
+    await expect(customer.getByRole('link',{name:'Mi bot',exact:true})).toHaveCount(0);
+    await page.getByRole('button',{name:'Habilitar panel comercial',exact:true}).click();
+    await expect(page.getByRole('button',{name:'Volver a Mayorista',exact:true})).toBeVisible();
+    await customer.reload();
+    await expect(customer.getByRole('heading',{name:'MANU Comercial',exact:true})).toBeVisible();
+    await page.getByRole('button',{name:'Depósito',exact:true}).click();
     await account.getByRole('button',{name:'Restablecer acceso',exact:true}).click();
     const recovery=account.getByLabel('Enlace privado de recuperación',{exact:true});
     await expect(recovery).toBeVisible();

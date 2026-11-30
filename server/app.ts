@@ -34,9 +34,13 @@ import {FiscalInvoices,installFiscalInvoiceRoutes} from './fiscal-invoices.ts';
 import { clientErrorKinds, reportClientError, reportServerError } from './sentry.ts';
 import { Transfers } from './merchant-transfers.ts';
 import { MerchantStock } from './merchant-stock.ts';
+import { ProductLinks } from './manu-links.ts';
+import { Manu } from './manu.ts';
+import { searchCommercialKnowledge } from './commercial-knowledge.ts';
+import { resolveCommercialCoverage } from './commercial-coverage.ts';
 import { Sales } from './sales.ts';
 import { salesActor } from './sales-config.ts';
-import { requireCommercialCustomer, setClientServiceMode } from './client-service-mode.ts';
+import { requireCommercialCustomer, requireCommercialPortal, setClientServiceMode, setCommercialPortal } from './client-service-mode.ts';
 const customerDataPrefix = '/api/customer-data/';
 const customerRead = /^(inventory(\/(products|stock|sellable|locations\/stock|movements|export\.csv|movements\/export\.csv))?|orders\/(read|export\.csv)|quadminds\/shipments\/[a-f0-9-]+\/proofs|customer-evidence\/[a-f0-9-]+)$/i;
 export function createApp(store: Database, tracking = new QuadMindsTracking(store), quad = new QuadOperations(store),diagnostics=new Diagnostics()) {
@@ -52,6 +56,7 @@ export function createApp(store: Database, tracking = new QuadMindsTracking(stor
     app.use((req, _res, next) => {
         if (req.path.startsWith(customerDataPrefix)) {
             const path = req.path.slice(customerDataPrefix.length);
+            if (path.startsWith('manu/')) return next();
             if (path === 'transfers' && req.method === 'GET' || req.method === 'POST' && /^transfers\/(prepare|[a-f0-9-]{36}\/(dispatch|cancel))$/.test(path)) return next();
             if (['GET','HEAD'].includes(req.method) && /^sales(?:\/[a-f0-9-]{36})?$/.test(path)) return next();
             if (req.method === 'GET' && path === 'merchant/stock.xlsx') return next();
@@ -164,6 +169,36 @@ export function createApp(store: Database, tracking = new QuadMindsTracking(stor
     }
     const checkout='/api/commerce';
     const checkoutActor=(req:Request)=>salesActor(store,req.headers.authorization,'CHECKOUT');
+    const manu=new Manu(store,sales);
+    const panel=customerDataPrefix+'manu';
+    const manuCustomer=async(req:Request)=>requireCommercialPortal(store,await commercialAuth(req));
+    const manuWrite=(work:(a:Actor,req:Request)=>Promise<unknown>)=>
+      customerCommercialWrite(async(a,req)=>work(await requireCommercialPortal(store,a),req));
+    const manuCheckout=async(req:Request)=>{
+      const actor=await checkoutActor(req);
+      await requireCommercialPortal(store,actor);
+      return actor;
+    };
+    const productLinks=new ProductLinks(manu);
+    app.post(panel+'/links',manuWrite((a,req)=>productLinks.issue(a,req.body)));
+    const buyer='/api/customer/manu';
+    const bearer=(req:Request)=>(req.headers.authorization??'').replace(/^Bearer /,'');
+    const openLimit=new WindowLimiter(30,60000);
+    app.post(buyer+'/open',async(req,res)=>{
+      ensure(openLimit.allow(req.ip??'local'),'RATE_LIMIT','Esperá antes de abrir otro enlace.',429);
+      res.json(await productLinks.open(bearer(req)));
+    });
+    app.get(buyer+'/product',async(req,res)=>res.json(await productLinks.read(bearer(req))));
+    app.post(buyer+'/events',async(req,res)=>res.json(await productLinks.send(bearer(req),req.body)));
+    app.get(panel+'/settings',async(req,res)=>res.json(await manu.dashboard(await manuCustomer(req))));
+    app.post(panel+'/settings',manuWrite((a,req)=>manu.configure(a,req.body)));
+    app.get(panel+'/threads',async(req,res)=>res.json(await manu.threads(await manuCustomer(req))));
+    app.get(panel+'/threads/:id',async(req,res)=>res.json(await manu.messages(await manuCustomer(req),String(req.params.id))));
+    app.post(panel+'/threads/:id',manuWrite((a,req)=>manu.control(a,String(req.params.id),req.body)));
+    app.get(checkout+'/manu/knowledge',async(req,res)=>res.json(await searchCommercialKnowledge(store,await manuCheckout(req),String(req.query.q??'').slice(0,200))));
+    app.post(checkout+'/manu/coverage',async(req,res)=>res.json(await resolveCommercialCoverage(sales,await manuCheckout(req),req.body)));
+    app.get(checkout+'/manu/threads/:id',async(req,res)=>res.json(await manu.messages(await manuCheckout(req),String(req.params.id))));
+    app.post(checkout+'/manu/threads/:id',async(req,res)=>res.json(await manu.receive(await manuCheckout(req),String(req.params.id),req.body)));
     app.get(checkout+'/catalog',async(req,res)=>res.json(await sales.catalog(await checkoutActor(req),req.query)));
     app.get(checkout+'/stock',async(req,res)=>res.json(await sales.stock(await checkoutActor(req),req.query)));
     app.get(checkout+'/coverage',async(req,res)=>res.json(sales.coverage(await checkoutActor(req),req.query)));
@@ -214,6 +249,8 @@ export function createApp(store: Database, tracking = new QuadMindsTracking(stor
     const post = (path: string, schema: ZodType, work: (actor: Actor, b: any, req: Request) => unknown) => app.post(path, async (req, res) => res.json(await work(await auth(req), schema.parse(req.body), req)));
     post('/api/clients', schemas.client, async (a, b) => await domain.createClient(a, {...b,deliveryProvider:b.deliveryProvider??'NEXORA'}));
     post('/api/clients/:id', schemas.client, async (a,b,r)=>await domain.updateClient(a,String(r.params.id),b));
+    app.post('/api/clients/:id/commercial-portal',async(req,res)=>
+        res.json(await setCommercialPortal(store,await auth(req),String(req.params.id),req.body)));
     app.post('/api/clients/:id/service-mode',async(req,res)=>
         res.json(await setClientServiceMode(store,await auth(req),String(req.params.id),req.body)));
     app.get('/api/clients/:id/removal',async(req,res)=>res.json(await clientRemovalPreview(store,await auth(req),String(req.params.id))));
