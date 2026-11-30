@@ -1050,6 +1050,14 @@ export class Inventory {
       ...(row.nexora_sellable != null ? {nexoraSellable:Number(row.nexora_sellable)} : {})})),total,limit:page.limit,offset:page.offset};
   }
 
+  async sellableCatalogSummary(actor: InventoryActor, clientId: string) {
+    this.readAccess(actor);
+    await this.client(actor, clientId, true);
+    const row = await this.store.one(`SELECT COUNT(*) AS products, COALESCE(SUM(${sellableQuantity}),0) AS units
+      FROM inventory_products p WHERE p.org_id=? AND p.client_id=? AND p.active=1`, actor.orgId, clientId);
+    return {products:Number(row?.products ?? 0), units:Number(row?.units ?? 0)};
+  }
+
   async sellableStock(actor: InventoryActor, input: unknown) {
     ensure(actor.role !== 'CUSTOMER' || actor.serviceMode === 'COMMERCIAL',
       'FORBIDDEN', 'Esta función requiere Comercial y fulfillment.', 403);

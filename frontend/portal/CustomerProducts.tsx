@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { customerData } from '../api';
+import { api, customerData } from '../api';
 import { Search } from 'lucide-react';
 import { usePortalRead, type CustomerPage } from './customer-data';
 
@@ -8,10 +8,19 @@ import MerchantEditor, { formatMerchantPrice, type EditorAction, type MerchantPr
 
 const pageSize = 25;
 
-export default function CustomerProducts({ revision, own = false, refresh }: { revision: number; own?: boolean; refresh: () => void }) {
+export default function CustomerProducts({ revision, own = false, commercial = false, refresh }: { revision: number; own?: boolean; commercial?: boolean; refresh: () => void }) {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const [filter, setFilter] = useState(''), [action,setAction] = useState<EditorAction>(), [notice,setNotice] = useState('');
+  const [link,setLink]=useState<{name:string;url:string}>(), [linkError,setLinkError]=useState(''),[linkBusy,setLinkBusy]=useState(false);
+  async function productLink(product:MerchantProduct) {
+    setLinkBusy(true);setLinkError('');setLink(undefined);
+    try {
+      const {key}=await api<{key:string}>(customerData+'/manu/links',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'logistics-os'},body:JSON.stringify({productId:product.id})});
+      setLink({name:[product.name,product.variant].filter(Boolean).join(' · '),url:location.origin+'/portal/#producto='+key});
+    } catch(e){setLinkError(e instanceof Error?e.message:'No se pudo generar el enlace.');}
+    finally{setLinkBusy(false);}
+  }
   const editor = useRef<HTMLDivElement>(null);
   useEffect(() => { if (action) { editor.current?.scrollIntoView({block:'nearest'}); editor.current?.querySelector<HTMLElement>('input:not([readonly]),button[type="submit"]')?.focus({preventScroll:true}); } }, [action]);
   function open(next: EditorAction) { setNotice(''); setAction(next); }
@@ -50,6 +59,8 @@ export default function CustomerProducts({ revision, own = false, refresh }: { r
     </div>
     {action && <div ref={editor}><MerchantEditor key={action.mode + (action.product?.id ?? '') + String(action.stock ?? false)} action={action} own={own || !!action.stock}
       onClose={() => setAction(undefined)} onSaved={count => {setAction(undefined); setNotice(count ? 'Cambios guardados · ' + count : 'La carga ya estaba al día.'); setPage(0); refresh();}} /></div>}
+    {linkError && <p className="notice error" role="alert">{linkError}</p>}
+    {link && <div className="customer-table-tools"><label className="field">Enlace de producto · {link.name}<input readOnly value={link.url} onFocus={e=>e.target.select()}/></label><a className="button button-secondary" href={link.url} target="_blank" rel="noreferrer">Abrir enlace</a></div>}
     {notice && <p role="status" className="notice">{notice}</p>}
     {result.status === 'loading' && <p className="muted" role="status">Consultando catálogo…</p>}
     {result.status === 'error' && <p className="notice error" role="alert">{result.message}</p>}
@@ -71,6 +82,7 @@ export default function CustomerProducts({ revision, own = false, refresh }: { r
                 <td><span className={'badge ' + (product.active ? 'badge-success' : 'badge-neutral')}>{product.active ? 'Activo' : 'Inactivo'}</span></td>
                 <td><div className="heading-actions"><button className="text-button" disabled={own && !product.active} onClick={() => open({mode:'manual',product})}>Editar</button>
                   {!own && product.active && <button className="text-button" onClick={() => open({mode:'manual',product,stock:true})}>Cargar stock</button>}
+                  {!own && commercial && product.active && <button className="text-button" disabled={linkBusy} onClick={()=>void productLink(product)}>Crear enlace</button>}
                   {own && <button className="text-button" onClick={() => open({mode:'remove',product})}>Eliminar</button>}</div></td>
               </tr>)}
             </tbody>;

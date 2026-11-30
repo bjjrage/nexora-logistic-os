@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { searchAddress } from './address-search.ts';
 import { DomainError, ensure } from './errors.ts';
 import type { Sales } from './sales.ts';
-import { zoneCode, type SalesActor } from './sales-config.ts';
+import { salesPolicy, zoneCode, type SalesActor } from './sales-config.ts';
 
 const position = z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(90)]);
 const ring = z.array(position).min(4).refine(points => {
@@ -91,10 +91,27 @@ async function merchantZones(actor: SalesActor) {
 }
 
 type GeocodeDelivery = (address: string, signal: AbortSignal) => Promise<unknown[]>;
-async function localNominatim(address: string, signal: AbortSignal): Promise<unknown[]> {
+function nominatimUrl() {
   const url = URL.parse(process.env.ROUTING_NOMINATIM_URL ?? '');
   ensure(url && ['127.0.0.1', '[::1]'].includes(url.hostname) && ['http:', 'https:'].includes(url.protocol)
     && !url.username && !url.password, 'GEOCODER_UNAVAILABLE', 'Configurá Nominatim en loopback.', 503);
+  return url;
+}
+
+export async function commercialCoverageConfigured(actor:SalesActor) {
+  try {
+    nominatimUrl();
+    const {features}=await merchantZones(actor);
+    const policy=actor.clientId&&salesPolicy(actor.orgId,actor.clientId);
+    return Boolean(policy && features.every(feature=>policy.zones.some(zone=>zone.code===feature.properties.code)));
+  } catch(error) {
+    if(error instanceof DomainError) return false;
+    throw error;
+  }
+}
+
+async function localNominatim(address: string, signal: AbortSignal): Promise<unknown[]> {
+  const url=nominatimUrl();
   url.pathname = url.pathname.replace(/\/$/, '') + '/search';
   url.search = new URLSearchParams({
     q: address, format: 'jsonv2', countrycodes: 'py', addressdetails: '1', limit: '5', 'accept-language': 'es',

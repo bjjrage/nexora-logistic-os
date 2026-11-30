@@ -1,20 +1,28 @@
 import { z } from 'zod';
 import type { Actor } from './auth.ts';
 import type { Database } from './database.ts';
-import { ensure } from './errors.ts';
-import type { SalesActor } from './sales-config.ts';
+import { DomainError, ensure } from './errors.ts';
+import { merchantCheckout, type SalesActor } from './sales-config.ts';
+import { Inventory } from './inventory.ts';
 import type { Sales } from './sales.ts';
 import { requireCommercialPortal } from './client-service-mode.ts';
 import { commercialReply } from './commercial-bot.ts';
-import { resolveCommercialCoverage } from './commercial-coverage.ts';
+import { commercialCoverageConfigured, resolveCommercialCoverage } from './commercial-coverage.ts';
 
 const profile = z.object({
   name:z.string().trim().min(1).max(80), business:z.string().trim().max(1200),
   tone:z.string().trim().max(120), instructions:z.string().trim().max(1000),
   active:z.boolean(), monthlyCents:z.number().int().min(0).max(100000), revision:z.number().int().nonnegative(),
 }).strict();
+const draftFields = z.object({
+  quantity:z.number().int().min(1).max(200).optional(),
+  address:z.string().trim().max(500).optional(),
+  buyerName:z.string().trim().max(500).optional(),
+  buyerPhone:z.string().trim().max(80).optional(),
+  deliveryDate:z.union([z.iso.date(),z.literal('')]).optional(),
+}).strict();
 const event = z.discriminatedUnion('type', [
-  z.object({type:z.literal('message'), id:z.uuid(), message:z.string().trim().min(1).max(1000)}).strict(),
+  z.object({type:z.literal('message'), id:z.uuid(), message:z.string().trim().min(1).max(1000), draft:draftFields.optional()}).strict(),
   z.object({type:z.literal('quote'), id:z.uuid(), sku:z.string().trim().min(1).max(100), quantity:z.number().int().min(1).max(200),
     address:z.string().trim().min(5).max(500), buyerName:z.string().trim().min(1).max(500),
     buyerPhone:z.string().trim().min(1).max(80), deliveryDate:z.iso.date()}).strict(),
@@ -43,11 +51,15 @@ export class Manu {
   }
   async dashboard(a:Actor) {
     const settings=await this.settings(a);
-    const catalog=await this.store.one('SELECT COUNT(*) AS products FROM inventory_products WHERE '+tenant+' AND active=1',...scope(a));
+    const catalog=await new Inventory(this.store).sellableCatalogSummary(a, scope(a)[1]);
+    const checkout=await merchantCheckout(this.store,a.orgId,scope(a)[1]).catch(error=>{
+      if(error instanceof DomainError && error.status<500) return null;
+      throw error;
+    });
     const version=await this.store.one('SELECT MAX(version) AS version FROM catalog_changes WHERE '+tenant,...scope(a));
     const month=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Asuncion',year:'numeric',month:'2-digit'}).format(new Date());
     const usage=await this.store.one('SELECT SUM(input_tokens) AS inputs,SUM(output_tokens) AS outputs,SUM(charged_nanos) AS charged,SUM(CASE WHEN charged_nanos IS NULL THEN reserved_nanos ELSE 0 END) AS pending FROM manu_usage WHERE '+tenant+' AND month=?',...scope(a),month);
-    return {settings,catalog:{...catalog,...version},month,usage,providerConfigured:Boolean(process.env.NEXORA_NX04_OPENAI_API_KEY?.trim())};
+    return {settings,catalog:{...catalog,...version},month,usage,checkout:Boolean(checkout),coverageConfigured: checkout?await commercialCoverageConfigured(checkout):false,providerConfigured:Boolean(process.env.NEXORA_NX04_OPENAI_API_KEY?.trim())};
   }
   async configure(a:Actor,input:unknown) {
     const p=profile.parse(input);
@@ -57,13 +69,16 @@ export class Manu {
     return {saved:true};
   }
   async threads(a:Actor) {
-    return this.store.all('SELECT id,human,updated_at FROM manu_threads WHERE '+tenant+' ORDER BY updated_at DESC LIMIT 100',...scope(a));
+    return this.store.all('SELECT id,human,updated_at,product_sku,quote_id FROM manu_threads WHERE '+tenant+' ORDER BY updated_at DESC LIMIT 100',...scope(a));
   }
   async messages(a:Actor,id:string) {
-    const row=await this.store.one('SELECT human,revision FROM manu_threads WHERE '+thread,...scope(a),z.uuid().parse(id));
+    const row=await this.store.one('SELECT human,revision,checkout_draft,product_sku,quote_id FROM manu_threads WHERE '+thread,...scope(a),z.uuid().parse(id));
     ensure(row,'NOT_FOUND','Conversación no encontrada.',404);
     const rows=await this.store.all('SELECT role,content,created_at FROM manu_messages WHERE '+tenant+' AND thread_id=? ORDER BY revision DESC LIMIT 100',...scope(a),id);
-    return {human:Number(row.human),revision:Number(row.revision),messages:rows.reverse()};
+    const draft=draftFields.parse(row.checkout_draft?JSON.parse(row.checkout_draft):{});
+    const sale=row.quote_id?await this.sales.get(a,row.quote_id):null;
+    return {human:Number(row.human),revision:Number(row.revision),messages:rows.reverse(),draft,sku:row.product_sku??null,
+      sale:sale?{id:sale.id,orderId:sale.orderId,totalPyg:sale.totalPyg,state:sale.state}:null};
   }
   private async append(a:Actor,id:string,eventId:string,role:string,content:string) {
     const row=await this.store.one('UPDATE manu_threads SET revision=revision+1,updated_at=? WHERE '+thread+' RETURNING revision',time(),...scope(a),id);
@@ -83,7 +98,7 @@ export class Manu {
     }
     return {saved:true};
   }
-  async receive(a:SalesActor,id:string,input:unknown) {
+  async receive(a:SalesActor,id:string,input:unknown, productSku?:string) {
     z.uuid().parse(id);
     const e=event.parse(input);
     const received=await this.store.transaction(async()=>{
@@ -97,13 +112,23 @@ export class Manu {
         ensure(prior.content===content,'VERSION_CONFLICT','Referencia de mensaje en uso.',409);
         return {};
       }
-      const history=(await this.messages(a,id)).messages.filter(m=>!m.content.startsWith('{')).slice(-12).map(m=>({role:m.role==='user'?'user':'assistant',content:String(m.content)}));
-      await this.append(a,id,e.id,'user',content);
-      if(!config.active || state.human) {
-        ensure(e.type==='message','INVALID_TRANSITION','La compra automática está pausada.',409);
-        return {};
+      const sku=productSku ?? state.product_sku ?? (e.type==='quote'?e.sku:null);
+      const draft=e.type==='quote'?draftFields.parse({quantity:e.quantity,address:e.address,buyerName:e.buyerName,buyerPhone:e.buyerPhone,deliveryDate:e.deliveryDate}):
+        e.type==='message'?e.draft:undefined;
+      if(sku || draft) await this.store.run('UPDATE manu_threads SET product_sku=?,checkout_draft=COALESCE(?,checkout_draft) WHERE '+thread,
+        sku,draft?JSON.stringify(draft):null,...scope(a),id);
+      if(e.type==='message') {
+        const history=(await this.messages(a,id)).messages.filter(m=>!m.content.startsWith('{')).slice(-12)
+          .map(m=>({role:m.role==='user'?'user':'assistant',content:String(m.content)}));
+        await this.append(a,id,e.id,'user',content);
+        if(state.human) return {};
+        const saved=draft??draftFields.parse(state.checkout_draft?JSON.parse(state.checkout_draft):{});
+        const sale=state.quote_id?await this.sales.get(a,state.quote_id):null;
+        return {history,revision:state.revision+1,config,context:{sku,quantity:saved.quantity,
+          addressProvided:Boolean(saved.address),buyerDetailsProvided:Boolean(saved.buyerName&&saved.buyerPhone),
+          deliveryDate:saved.deliveryDate, sale:sale?{state:sale.state,freightPyg:sale.freightPyg,totalPyg:sale.totalPyg,orderId:sale.orderId}:null}};
       }
-      if(e.type==='message') return {history,revision:state.revision+1,config};
+      await this.append(a,id,e.id,'user',content);
       let response:string;
       if(e.type==='quote') {
         if(state.quote_id) {
@@ -124,14 +149,23 @@ export class Manu {
       return {};
     });
     if(received.history && received.config && e.type==='message') {
-      const {name,business,tone,instructions}=received.config;
-      const result=await commercialReply(this.store,this.sales,a,{message:e.message},JSON.stringify({name,business,tone,instructions}),received.history);
+      const {name,business,tone}=received.config;
+      let reply='Tu consulta quedó en la bandeja del comercio. Podés continuar la compra desde el formulario.';
+      if(received.config.active) {
+        try {
+          const result=await commercialReply(this.store,this.sales,a,{message:e.message},JSON.stringify({name,business,tone}),
+            received.history,received.context);
+          reply=result.message;
+        } catch(error) {
+          if(!(error instanceof DomainError) || !error.code.startsWith('BOT_')) throw error;
+        }
+      }
       await this.store.transaction(async()=>{
         const current=await this.settings(a,true);
         const state=await this.store.one('SELECT human,revision FROM manu_threads WHERE '+thread,...scope(a),id);
         const access=await this.store.one("SELECT commercial_portal FROM clients WHERE org_id=? AND id=? AND service_mode='COMMERCIAL' AND archived_at IS NULL",...scope(a));
-        if(access?.commercial_portal===1 && current.active && current.revision===received.config!.revision && !state?.human && state?.revision===received.revision)
-          await this.append(a,id,e.id,'assistant',result.message);
+        if(access?.commercial_portal===1 && current.revision===received.config!.revision && !state?.human && state?.revision===received.revision)
+          await this.append(a,id,e.id,'assistant',reply);
       });
     }
     return this.messages(a,id);

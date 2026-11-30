@@ -15,15 +15,19 @@ test('MANU separa conversaciones, toma humana y presupuesto entre comercios',asy
   const config=await manu.settings(a.actor);
   await store.transaction(()=>manu.configure(a.actor,{name:config.name,business:'',tone:'',instructions:'',active:false,monthlyCents:1,revision:config.revision}));
   const thread=randomUUID();
-  const event={type:'message',id:randomUUID(),message:'Ayuda con mi pedido'};
-  await manu.receive(a.actor,thread,event);
+  const draft={quantity:2,buyerName:'Comprador QA',buyerPhone:'000000000',address:'Dirección QA'};
+  const event={type:'message',id:randomUUID(),message:'Ayuda con mi pedido',draft};
+  await manu.receive(a.actor,thread,event,'FARO-QA');
   await manu.receive(a.actor,thread,event);
   await assert.rejects(manu.messages(b.actor,thread),{code:'NOT_FOUND'});
   await store.transaction(()=>manu.control(a.actor,thread,{type:'control',human:true}));
   await store.transaction(()=>manu.control(a.actor,thread,{type:'reply',id:randomUUID(),message:'Te atiende el comercio A'}));
   const result=await manu.messages(a.actor,thread);
   assert.equal(result.human,1);
-  assert.deepEqual(result.messages.map(m=>m.role),['user','human']);
+  assert.equal(result.sku,'FARO-QA');
+  assert.deepEqual(result.draft,draft);
+  assert.match(result.messages[1].content,/quedó en la bandeja/);
+  assert.deepEqual(result.messages.map(m=>m.role),['user','assistant','human']);
   const month=(await new CommercialBudget(store,a.actor).summary()).month;
   await store.run('INSERT INTO manu_usage(id,org_id,client_id,month,reserved_nanos) VALUES(?,?,?,?,?)',randomUUID(),a.actor.orgId,a.actor.clientId,month,9_500_000);
   const budget=new CommercialBudget(store,a.actor);
@@ -33,4 +37,28 @@ test('MANU separa conversaciones, toma humana y presupuesto entre comercios',asy
   await budget.settle(accepted.value,1000,50);
   assert.equal((await budget.summary()).committedUsd,0.009625);
   assert.equal((await new CommercialBudget(store,b.actor).summary()).committedUsd,0);
+});
+
+test('MANU conserva el formulario y deriva a la bandeja si Luna responde con error',async t=>{
+  const store=new Store(':memory:');
+  t.after(()=>store.close());
+  const previous=process.env.NEXORA_NX04_OPENAI_API_KEY;
+  process.env.NEXORA_NX04_OPENAI_API_KEY='qa-provider-error';
+  t.after(()=>{
+    if(previous===undefined) delete process.env.NEXORA_NX04_OPENAI_API_KEY;
+    else process.env.NEXORA_NX04_OPENAI_API_KEY=previous;
+  });
+  const provider=t.mock.method(globalThis,'fetch',async()=>new Response(null,{status:503}));
+  const [a]=await seedManuQA(store);
+  const manu=new Manu(store,new Sales(store));
+  const id=randomUUID();
+  const draft={quantity:1,buyerName:'Comprador QA',address:'Calle 123, Asunción'};
+  const event={type:'message',id:randomUUID(),message:'¿Cuál es el precio actual?',draft};
+  const first=await manu.receive(a.actor,id,event,'FARO-QA');
+  const retry=await manu.receive(a.actor,id,event,'FARO-QA');
+  assert.deepEqual(first,retry);
+  assert.deepEqual(retry.draft,draft);
+  assert.match(retry.messages.at(-1)!.content,/continuar la compra/);
+  assert.equal(provider.mock.callCount(),1);
+  assert.equal((await new CommercialBudget(store,a.actor).summary()).committedUsd,0);
 });

@@ -1,10 +1,11 @@
-import { useEffect,useState } from 'react';
+import { useEffect,useRef,useState } from 'react';
 import { api } from '../api';
 import Brand from '../Brand';
+type Draft={quantity?:number;buyerName?:string;buyerPhone?:string;address?:string;deliveryDate?:string};
 type Offer={sku:string;product:{name:string;variant:string|null};assistant:string;active:boolean;
   stock:{pricePyg:number|null;sellable:number;active:boolean};
   sale:null|{id:string;state:string;totalPyg:number;freightPyg:number;orderId:string|null};
-  conversation:null|{human:number;messages:{role:string;content:string}[]}};
+  conversation:null|{human:number;draft:Draft;messages:{role:string;content:string}[]}};
 function request<T>(path:string,token:string,body?:object){
   return api<T>('/api/customer/manu/'+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,
     'X-Requested-With':'logistics-os','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined},{timeoutMs:45000});
@@ -12,6 +13,14 @@ function request<T>(path:string,token:string,body?:object){
 export default function Buyer({product}:{product:string}) {
   const [key,setKey]=useState(''),[offer,setOffer]=useState<Offer>(),[error,fail]=useState(''),[busy,setBusy]=useState(false);
   const [revision,refresh]=useState(0);
+  const [draft,setDraft]=useState<Draft>();
+  const [question,setQuestion]=useState('');
+  const [editing,setEditing]=useState(false);
+  const pending=useRef<{signature:string;id:string}|null>(null);
+  const fields=draft??offer?.conversation?.draft??{};
+  function update<K extends keyof Draft>(field:K,value:Draft[K]) {
+    setDraft({...fields,[field]:value});
+  }
   useEffect(()=>{
     let current=true;
     const ref='manu:'+product;
@@ -33,33 +42,46 @@ export default function Buyer({product}:{product:string}) {
   },[key,revision,product]);
   async function send(data:object){
     setBusy(true);fail('');
-    try{await request('events',key,{...data,id:crypto.randomUUID()});}
-    catch(e){fail(e instanceof Error?e.message:'Error de atención.');}
-    finally{setBusy(false);refresh(v=>v+1);}
+    const signature=JSON.stringify(data);
+    const id=pending.current?.signature===signature?pending.current.id:crypto.randomUUID();
+    pending.current={signature,id};
+    try{
+      await request('events',key,{...data,id});
+      pending.current=null;
+      return true;
+    } catch(e) {
+      if(!(e instanceof Error) || !('code' in e) || e.code!=='REQUEST_TIMEOUT') pending.current=null;
+      fail(e instanceof Error?e.message:'Error de atención.');
+      return false;
+    } finally{setBusy(false);refresh(v=>v+1);}
   }
-  const enabled=offer?.active && !offer.conversation?.human;
+  const draftQuantity=fields.quantity??1;
+  const attention=offer?.conversation?.human?'Atención humana':offer?.active?'Asistencia MANU':'Consultas al comercio';
   return <main className="auth-shell"><section className="auth-card"><Brand/>
     {error&&<p role="alert" className="notice error">{error}</p>}
     {!offer&&!error&&<p role="status">Cargando producto…</p>}
     {offer&&<><h1>{offer.product.name}</h1><span>{[offer.product.variant,offer.sku].filter(Boolean).join(' · ')}</span>
       <strong>{offer.stock.pricePyg??'—'} PYG · {offer.stock.sellable} disponibles</strong>
-      {!enabled&&<p role="status">{offer.conversation?.human?'Atención humana':'Atención automática pausada'}</p>}
-      {offer.sale?.orderId?<p>Pedido {offer.sale.orderId} · {offer.sale.state}</p>:offer.sale?.state==='QUOTED'?<>
+
+      {offer.sale?.orderId?<p>Pedido {offer.sale.orderId} · {offer.sale.state}</p>:offer.sale?.state==='QUOTED'&&!editing?<>
         <p>Flete {offer.sale.freightPyg} PYG · Total {offer.sale.totalPyg} PYG</p>
-        <button className="button button-primary" disabled={!enabled||busy} onClick={()=>void send({type:'confirm',quoteId:offer.sale!.id,accepted:true,totalPyg:offer.sale!.totalPyg})}>Confirmar compra</button>
-      </>:<form className="auth-form" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);
-        void send({type:'quote',quantity:Number(f.get('quantity')),address:f.get('address'),buyerName:f.get('buyerName'),buyerPhone:f.get('buyerPhone'),deliveryDate:f.get('deliveryDate')});}}>
-        <label>Cantidad<input name="quantity" type="number" defaultValue="1" min="1" max={Math.min(200,offer.stock.sellable)} required/></label>
-        <label>Nombre<input name="buyerName" maxLength={500} required/></label><label>Teléfono<input name="buyerPhone" type="tel" maxLength={80} required/></label>
-        <label>Dirección<input name="address" placeholder="Calle y número, ciudad" maxLength={500} required/></label>
-        <label>Fecha de entrega<input name="deliveryDate" type="date" required/></label>
-        <button className="button button-primary" disabled={busy||!enabled||!offer.stock.active||!offer.stock.sellable}>Cotizar</button>
+        <button className="button button-primary" disabled={busy} onClick={()=>void send({type:'confirm',quoteId:offer.sale!.id,accepted:true,totalPyg:offer.sale!.totalPyg})}>Confirmar compra</button>
+        <button className="button button-secondary" disabled={busy} onClick={()=>setEditing(true)}>Editar datos</button>
+      </>:<form className="auth-form" onSubmit={async e=>{e.preventDefault();if(await send({type:'quote',...fields,quantity:fields.quantity??1}))setEditing(false);}}>
+        <label>Cantidad<input name="quantity" type="number" value={fields.quantity??1} onChange={e=>update('quantity',e.target.valueAsNumber||undefined)} min="1" max={Math.min(200,offer.stock.sellable)} required/></label>
+        <label>Nombre<input name="buyerName" value={fields.buyerName??''} onChange={e=>update('buyerName',e.target.value)} maxLength={500} required/></label><label>Teléfono<input name="buyerPhone" value={fields.buyerPhone??''} onChange={e=>update('buyerPhone',e.target.value)} type="tel" maxLength={80} required/></label>
+        <label>Dirección<input name="address" value={fields.address??''} onChange={e=>update('address',e.target.value)} placeholder="Calle y número, ciudad" maxLength={500} required/></label>
+        <label>Fecha de entrega<input name="deliveryDate" value={fields.deliveryDate??''} onChange={e=>update('deliveryDate',e.target.value)} type="date" required/></label>
+        <button className="button button-primary" disabled={busy||!offer.stock.active||!offer.stock.sellable}>Cotizar</button>
       </form>}
-      <h2>{offer.assistant}</h2>
+      <details open={offer.conversation?.messages.some(m=>m.role==='human'||!m.content.startsWith('{'))||undefined}>
+      <summary>Necesito ayuda · {offer.assistant}</summary>
+      <p role="status">{attention}</p>
       {offer.conversation?.messages.filter(m=>m.role==='human'||!m.content.startsWith('{"type":')).map((m,i)=><p key={i}><strong>{m.role==='user'?'Vos':m.role==='human'?'Operador':offer.assistant}</strong> {m.content}</p>)}
-      <form className="auth-form" onSubmit={e=>{e.preventDefault();const f=e.currentTarget;void send({type:'message',message:new FormData(f).get('message')});f.reset();}}>
-        <label>Consulta<textarea name="message" required maxLength={1000}/></label><button className="button" disabled={busy}>Enviar</button></form>
+      <form className="auth-form" onSubmit={async e=>{e.preventDefault();if(await send({type:'message',message:question,draft:{...fields,quantity:Number.isInteger(draftQuantity)&&draftQuantity>=1&&draftQuantity<=200?draftQuantity:undefined}}))setQuestion('');}}>
+        <label>Consulta<textarea name="message" value={question} onChange={e=>setQuestion(e.target.value)} required maxLength={1000}/></label><button className="button" disabled={busy}>Enviar</button></form>
       <button className="button button-secondary" disabled={busy} onClick={()=>refresh(v=>v+1)}>Actualizar conversación</button>
+      </details>
     </>}
   </section></main>;
 }

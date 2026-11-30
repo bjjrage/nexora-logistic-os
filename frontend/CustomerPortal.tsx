@@ -194,7 +194,7 @@ export default function CustomerPortal({ user, busy, onLogout }: Props) {
           </>}
           {view === 'inicio' && <RecentActivity stock={stock} revision={revision} />}
           {view === 'inventario/envios' && <TransferBoard />}
-          {(view === 'productos' || view === 'inventario/propio') && <CustomerProducts key={view} own={view === 'inventario/propio'}
+          {(view === 'productos' || view === 'inventario/propio') && <CustomerProducts key={view} own={view === 'inventario/propio'} commercial={user.commercialPortal}
             revision={revision} refresh={() => setRevision(v => v + 1)} />}
           {view === 'inventario' && <>
             <CustomerStock key={stockFilter + ':' + (locationFilter?.id ?? '')} revision={revision} status={stockFilter}

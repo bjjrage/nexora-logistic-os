@@ -6,7 +6,7 @@ Administración asigna el panel en Clientes → ficha → Modalidad de servicio 
 
 Conversaciones permite tomar la atención, responder y devolverla a MANU. El servidor vuelve a validar el estado antes de publicar una respuesta de Luna. La bandeja y la página de compra permiten actualizar la conversación.
 
-El comercio crea un enlace para el SKU exacto, incluida su variante. Cada comprador recibe una sesión privada y separada. El enlace admite cotización, confirmación explícita y consulta del pedido. La cotización y la reserva usan NX-03. El despacho queda sujeto al prepago verificado en NX-03.
+Desde Productos, el comercio crea un enlace en la fila del artículo o variante. Cada enlace abre el formulario de una única variante. Cada comprador recibe una sesión privada y separada. El formulario cotiza y confirma mediante NX-03. Una consulta a MANU usa el SKU y el progreso del formulario. Los datos compartidos con el formulario quedan guardados en la sesión de compra. La compra sigue disponible si MANU está pausado, falla o alcanza el tope de consumo. La cotización y la reserva usan NX-03. El despacho queda sujeto al prepago verificado en NX-03.
 
 ## Configuración
 

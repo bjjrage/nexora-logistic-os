@@ -11,13 +11,15 @@ export class ProductLinks {
   manu:Manu;
   constructor(manu:Manu){this.manu=manu;}
   async issue(actor:Actor,body:unknown) {
-    const {sku}=z.object({sku:z.string().trim().min(1).max(100)}).strict().parse(body);
+    const selection=z.union([z.object({productId:z.uuid()}).strict(),z.object({sku:z.string().trim().min(1).max(100)}).strict()]).parse(body);
     ensure(actor.clientId,'FORBIDDEN','Se requiere un comercio.',403);
     const checkout=await merchantCheckout(this.manu.store,actor.orgId,actor.clientId);
-    const stock=await this.manu.sales.stock(checkout,{sku});
+    const selected='productId' in selection?await this.manu.store.one('SELECT sku FROM inventory_products WHERE org_id=? AND client_id=? AND id=?',actor.orgId,actor.clientId,selection.productId):selection;
+    ensure(selected,'NOT_FOUND','Producto no encontrado.',404);
+    const stock=await this.manu.sales.stock(checkout,{sku:selected.sku});
     ensure(stock.active,'INVALID_TRANSITION','Producto inactivo.',409);
     await this.manu.settings(actor);
-    return this.create(checkout.orgId,actor.clientId,checkout.id,sku,null);
+    return this.create(checkout.orgId,actor.clientId,checkout.id,stock.sku,null);
   }
   private async create(org:string,client:string,principal:string,sku:string,thread:string|null){
     const key=randomBytes(32).toString('base64url');
@@ -49,6 +51,6 @@ export class ProductLinks {
   async send(key:string,body:unknown){
     const {row,actor}=await this.lookup(key,true);
     const data=z.looseObject({type:z.enum(['message','quote','confirm'])}).parse(body);
-    return this.manu.receive(actor,row.thread_id,data.type==='quote'?{...data,sku:row.sku}:data);
+    return this.manu.receive(actor,row.thread_id,data.type==='quote'?{...data,sku:row.sku}:data,row.sku);
   }
 }
