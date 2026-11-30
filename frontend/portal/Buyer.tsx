@@ -1,6 +1,8 @@
 import { useEffect,useRef,useState } from 'react';
 import { api } from '../api';
 import Brand from '../Brand';
+import {saleMoney, saleState} from '../SaleDetails';
+import ManuMessageText from './ManuMessageText';
 type Draft={quantity?:number;buyerName?:string;buyerPhone?:string;address?:string;deliveryDate?:string};
 type Offer={sku:string;product:{name:string;variant:string|null};assistant:string;active:boolean;
   stock:{pricePyg:number|null;sellable:number;active:boolean};
@@ -57,27 +59,30 @@ export default function Buyer({product}:{product:string}) {
   }
   const draftQuantity=fields.quantity??1;
   const attention=offer?.conversation?.human?'Atención humana':offer?.active?'Asistencia MANU':'Consultas al comercio';
-  return <main className="auth-shell"><section className="auth-card"><Brand/>
+  return <main className="auth-shell manu-buyer"><section className="auth-card manu-buyer-card"><Brand/>
     {error&&<p role="alert" className="notice error">{error}</p>}
     {!offer&&!error&&<p role="status">Cargando producto…</p>}
-    {offer&&<><h1>{offer.product.name}</h1><span>{[offer.product.variant,offer.sku].filter(Boolean).join(' · ')}</span>
-      <strong>{offer.stock.pricePyg??'—'} PYG · {offer.stock.sellable} disponibles</strong>
+    {offer&&<><header className="manu-buyer-product">
+        <div><h1>{offer.product.name}</h1><span>{[offer.product.variant,offer.sku].filter(Boolean).join(' · ')}</span></div>
+        <div><strong>{offer.stock.pricePyg===null?'—':saleMoney(offer.stock.pricePyg)}</strong><small>{offer.stock.sellable} disponibles</small></div>
+      </header>
 
-      {offer.sale?.orderId?<p>Pedido {offer.sale.orderId} · {offer.sale.state}</p>:offer.sale?.state==='QUOTED'&&!editing?<>
-        <p>Flete {offer.sale.freightPyg} PYG · Total {offer.sale.totalPyg} PYG</p>
+      {offer.sale?.orderId?<section className="manu-buyer-order"><strong>{saleState(offer.sale.state)}</strong><p>Pedido {offer.sale.orderId}</p></section>:offer.sale?.state==='QUOTED'&&!editing?<>
+        <div className="manu-buyer-totals"><span>Flete <strong>{saleMoney(offer.sale.freightPyg)}</strong></span><span>Total <strong>{saleMoney(offer.sale.totalPyg)}</strong></span></div>
+        <div className="manu-buyer-actions">
         <button className="button button-primary" disabled={busy} onClick={()=>void send({type:'confirm',quoteId:offer.sale!.id,accepted:true,totalPyg:offer.sale!.totalPyg})}>Confirmar compra</button>
-        <button className="button button-secondary" disabled={busy} onClick={()=>setEditing(true)}>Editar datos</button>
-      </>:<form className="auth-form" onSubmit={async e=>{e.preventDefault();if(await send({type:'quote',...fields,quantity:fields.quantity??1}))setEditing(false);}}>
+        <button className="button button-secondary" disabled={busy} onClick={()=>setEditing(true)}>Editar datos</button></div>
+      </>:<form className="auth-form manu-buyer-fields" onSubmit={async e=>{e.preventDefault();if(await send({type:'quote',...fields,quantity:fields.quantity??1}))setEditing(false);}}>
         <label>Cantidad<input name="quantity" type="number" value={fields.quantity??1} onChange={e=>update('quantity',e.target.valueAsNumber||undefined)} min="1" max={Math.min(200,offer.stock.sellable)} required/></label>
-        <label>Nombre<input name="buyerName" value={fields.buyerName??''} onChange={e=>update('buyerName',e.target.value)} maxLength={500} required/></label><label>Teléfono<input name="buyerPhone" value={fields.buyerPhone??''} onChange={e=>update('buyerPhone',e.target.value)} type="tel" maxLength={80} required/></label>
-        <label>Dirección<input name="address" value={fields.address??''} onChange={e=>update('address',e.target.value)} placeholder="Calle y número, ciudad" maxLength={500} required/></label>
         <label>Fecha de entrega<input name="deliveryDate" value={fields.deliveryDate??''} onChange={e=>update('deliveryDate',e.target.value)} type="date" required/></label>
+        <label>Nombre<input name="buyerName" value={fields.buyerName??''} onChange={e=>update('buyerName',e.target.value)} maxLength={500} required/></label><label>Teléfono<input name="buyerPhone" value={fields.buyerPhone??''} onChange={e=>update('buyerPhone',e.target.value)} type="tel" maxLength={80} required/></label>
+        <label className="manu-buyer-address">Dirección<input name="address" value={fields.address??''} onChange={e=>update('address',e.target.value)} placeholder="Calle y número, ciudad" maxLength={500} required/></label>
         <button className="button button-primary" disabled={busy||!offer.stock.active||!offer.stock.sellable}>Cotizar</button>
       </form>}
-      <details open={offer.conversation?.messages.some(m=>m.role==='human'||!m.content.startsWith('{'))||undefined}>
+      <details className="manu-buyer-help" open={offer.conversation?.messages.some(m=>m.role==='human'||!m.content.startsWith('{'))||undefined}>
       <summary>Necesito ayuda · {offer.assistant}</summary>
       <p role="status">{attention}</p>
-      {offer.conversation?.messages.filter(m=>m.role==='human'||!m.content.startsWith('{"type":')).map((m,i)=><p key={i}><strong>{m.role==='user'?'Vos':m.role==='human'?'Operador':offer.assistant}</strong> {m.content}</p>)}
+      {offer.conversation?.messages.filter(m=>m.role==='human'||!m.content.startsWith('{"type":')).map((m,i)=><p key={i}><strong>{m.role==='user'?'Vos':m.role==='human'?'Operador':offer.assistant}</strong> <ManuMessageText text={m.content}/></p>)}
       <form className="auth-form" onSubmit={async e=>{e.preventDefault();if(await send({type:'message',message:question,draft:{...fields,quantity:Number.isInteger(draftQuantity)&&draftQuantity>=1&&draftQuantity<=200?draftQuantity:undefined}}))setQuestion('');}}>
         <label>Consulta<textarea name="message" value={question} onChange={e=>setQuestion(e.target.value)} required maxLength={1000}/></label><button className="button" disabled={busy}>Enviar</button></form>
       <button className="button button-secondary" disabled={busy} onClick={()=>refresh(v=>v+1)}>Actualizar conversación</button>

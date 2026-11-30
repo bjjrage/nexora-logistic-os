@@ -46,7 +46,7 @@ const sections: Record<Section, { title: string; help: string }> = {
   productos: { title: 'Productos', help: 'Consultá el catálogo de tu comercio por producto, SKU o código de barras.' },
   inventario: { title: 'Inventario', help: 'Consultá el stock NEXORA y gestioná las cantidades de tu depósito propio.' },
   conversaciones: { title: 'Conversaciones', help: 'Tomá una conversación para responder o devolvé la atención a MANU.' },
-  'mi-bot': { title: 'Mi bot', help: 'La pausa detiene las respuestas automáticas del comercio.' },
+  'mi-bot': { title: 'MANU Comercial', help: 'La pausa detiene la asistencia de MANU. La venta por formulario sigue disponible.' },
   pedidos: { title: 'Ventas/Pedidos', help: 'Consultá pedidos logísticos y sus comprobantes de entrega disponibles.' },
   configuracion: { title: 'Configuración', help: 'NEXORA gestiona la habilitación, la suspensión y la recuperación del acceso.' },
 };
@@ -165,7 +165,7 @@ export default function CustomerPortal({ user, busy, onLogout }: Props) {
         {showGlobalLogout && <div className="topbar-meta"><button type="button" className="text-button mobile-signout" onClick={onLogout} disabled={busy}>Salir</button></div>}
       </header>
       <div className="content">
-        <div className="page-heading">
+        {(view!=='mi-bot'||!user.clientId)&&<div className="page-heading">
           <div className="help-label"><h1>{title}</h1><HelpTip label={title}>{sections[section].help}</HelpTip></div>
           {user.clientId && canRefresh && <div className="heading-actions">
             {view === 'inicio' && <a className="button button-primary" href="#inventario/propio"><Boxes aria-hidden="true" />Gestionar mi depósito</a>}
@@ -174,7 +174,7 @@ export default function CustomerPortal({ user, busy, onLogout }: Props) {
               <RefreshCw aria-hidden="true" />Actualizar
             </button>
           </div>}
-        </div>
+        </div>}
         {!user.clientId ? <div className="notice error" role="alert">Esta cuenta no tiene un cliente asociado. Contactá al equipo de Nexora.</div> : <>
           {section === 'inventario' && <nav className="workspace-tabs customer-tabs" aria-label="Vistas de inventario">
             <a className="button" href="#inventario" aria-current={view === 'inventario' ? 'page' : undefined}>Stock NEXORA</a>
@@ -209,7 +209,7 @@ export default function CustomerPortal({ user, busy, onLogout }: Props) {
             <CustomerOrders revision={revision} />
           </>}
           {view === 'configuracion' && <>
-            <section className="card customer-account">
+            <section className={'card customer-account'+(user.commercialPortal?' manu-account':'')}>
               <div className="card-header"><h2>Mi acceso</h2><span className="badge badge-success">Activa</span></div>
               <dl>
                 <div><dt>Usuario</dt><dd>{user.name}</dd></div>

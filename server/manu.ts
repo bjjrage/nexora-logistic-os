@@ -7,7 +7,7 @@ import { Inventory } from './inventory.ts';
 import type { Sales } from './sales.ts';
 import { requireCommercialPortal } from './client-service-mode.ts';
 import { commercialReply } from './commercial-bot.ts';
-import { commercialCoverageConfigured, resolveCommercialCoverage } from './commercial-coverage.ts';
+import { commercialCoverageConfiguration, resolveCommercialCoverage } from './commercial-coverage.ts';
 
 const profile = z.object({
   name:z.string().trim().min(1).max(80), business:z.string().trim().max(1200),
@@ -59,7 +59,8 @@ export class Manu {
     const version=await this.store.one('SELECT MAX(version) AS version FROM catalog_changes WHERE '+tenant,...scope(a));
     const month=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Asuncion',year:'numeric',month:'2-digit'}).format(new Date());
     const usage=await this.store.one('SELECT SUM(input_tokens) AS inputs,SUM(output_tokens) AS outputs,SUM(charged_nanos) AS charged,SUM(CASE WHEN charged_nanos IS NULL THEN reserved_nanos ELSE 0 END) AS pending FROM manu_usage WHERE '+tenant+' AND month=?',...scope(a),month);
-    return {settings,catalog:{...catalog,...version},month,usage,checkout:Boolean(checkout),coverageConfigured: checkout?await commercialCoverageConfigured(checkout):false,providerConfigured:Boolean(process.env.NEXORA_NX04_OPENAI_API_KEY?.trim())};
+    const coverage=checkout?await commercialCoverageConfiguration(checkout):null;
+    return {settings,catalog:{...catalog,...version},month,usage,checkout:Boolean(checkout),coverageConfigured:Boolean(coverage),syntheticCoverage:coverage==='QA_SYNTHETIC',providerConfigured:Boolean(process.env.NEXORA_NX04_OPENAI_API_KEY?.trim())};
   }
   async configure(a:Actor,input:unknown) {
     const p=profile.parse(input);
@@ -69,7 +70,14 @@ export class Manu {
     return {saved:true};
   }
   async threads(a:Actor) {
-    return this.store.all('SELECT id,human,updated_at,product_sku,quote_id FROM manu_threads WHERE '+tenant+' ORDER BY updated_at DESC LIMIT 100',...scope(a));
+    const rows=await this.store.all([
+      'SELECT t.id,t.human,t.updated_at,t.product_sku,t.quote_id,t.checkout_draft,p.name AS product_name',
+      'FROM manu_threads t LEFT JOIN inventory_products p ON p.org_id=t.org_id AND p.client_id=t.client_id AND p.sku=t.product_sku',
+      'WHERE t.org_id=? AND t.client_id=? ORDER BY t.updated_at DESC,t.id LIMIT 100',
+    ].join(' '),...scope(a));
+    return rows.map(({checkout_draft,product_name,...item})=>({
+      ...item,productName:product_name??null,buyerName:checkout_draft?draftFields.parse(JSON.parse(checkout_draft)).buyerName??null:null,
+    }));
   }
   async messages(a:Actor,id:string) {
     const row=await this.store.one('SELECT human,revision,checkout_draft,product_sku,quote_id FROM manu_threads WHERE '+thread,...scope(a),z.uuid().parse(id));

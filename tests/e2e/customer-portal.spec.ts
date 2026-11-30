@@ -179,13 +179,14 @@ test('Clientes → Depósito habilita, suspende y reactiva un portal de consulta
 
     for(const [label,subheading,file] of [
       ['Conversaciones','Bandeja','conversaciones'],
-      ['Mi bot','Asistente','mi-bot'],
+      ['Mi bot','MANU Comercial','mi-bot'],
       ['Configuración','Mi acceso','configuracion'],
     ]){
       await mobileNav.getByRole('link',{name:label}).click();
       await expect(other.getByRole('heading',{name:subheading,exact:true})).toBeVisible();
-      if(file==='conversaciones') await expect(other.getByRole('combobox',{name:'Conversación',exact:true})).toBeVisible();
-      else await expect(other.getByRole('button',{name:'Guardar',exact:true})).toBeVisible();
+      if(file==='conversaciones') await expect(other.getByRole('navigation',{name:'Lista de conversaciones',exact:true})).toBeVisible();
+      else if(file==='mi-bot') await expect(other.getByRole('region',{name:'Indicadores de MANU'})).toBeVisible();
+      else await expect(other.getByRole('button',{name:'Guardar límite',exact:true})).toBeVisible();
       expect(await other.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
       await other.screenshot({path:'.local/nx01-'+file+'-movil.png',fullPage:true});
     }
@@ -277,7 +278,7 @@ test('Clientes → Depósito habilita, suspende y reactiva un portal de consulta
     await customer.getByLabel('Usuario',{exact:true}).fill('persona-a');
     await customer.getByLabel('Contraseña',{exact:true}).fill('Portal-QA-A-2026!');
     await customer.getByRole('button',{name:'Ingresar',exact:true}).click();
-    await expect(customer.getByRole('heading',{name:'Asistente',exact:true})).toBeVisible();
+    await expect(customer.getByRole('heading',{name:'MANU Comercial',exact:true})).toBeVisible();
     const portalPath=origin+'/api/customer-data/manu/settings';
     await page.getByRole('button',{name:'Ficha',exact:true}).click();
     await page.getByRole('button',{name:'Volver a Mayorista',exact:true}).click();
@@ -289,7 +290,7 @@ test('Clientes → Depósito habilita, suspende y reactiva un portal de consulta
     await page.getByRole('button',{name:'Habilitar panel comercial',exact:true}).click();
     await expect(page.getByRole('button',{name:'Volver a Mayorista',exact:true})).toBeVisible();
     await customer.reload();
-    await expect(customer.getByRole('heading',{name:'Asistente',exact:true})).toBeVisible();
+    await expect(customer.getByRole('heading',{name:'MANU Comercial',exact:true})).toBeVisible();
     await page.getByRole('button',{name:'Depósito',exact:true}).click();
     await account.getByRole('button',{name:'Restablecer acceso',exact:true}).click();
     const recovery=account.getByLabel('Enlace privado de recuperación',{exact:true});

@@ -25,6 +25,11 @@ test('MANU separa conversaciones, toma humana y presupuesto entre comercios',asy
   const result=await manu.messages(a.actor,thread);
   assert.equal(result.human,1);
   assert.equal(result.sku,'FARO-QA');
+  const [entry]=await manu.threads(a.actor);
+  assert.equal(entry.productName,'Faro A');
+  assert.equal(entry.buyerName,'Comprador QA');
+  assert.equal('checkout_draft' in entry,false);
+  assert.deepEqual(await manu.threads(b.actor),[]);
   assert.deepEqual(result.draft,draft);
   assert.match(result.messages[1].content,/quedó en la bandeja/);
   assert.deepEqual(result.messages.map(m=>m.role),['user','assistant','human']);

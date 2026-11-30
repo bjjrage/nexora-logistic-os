@@ -12,9 +12,9 @@ export default function CustomerProducts({ revision, own = false, commercial = f
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const [filter, setFilter] = useState(''), [action,setAction] = useState<EditorAction>(), [notice,setNotice] = useState('');
-  const [link,setLink]=useState<{name:string;url:string}>(), [linkError,setLinkError]=useState(''),[linkBusy,setLinkBusy]=useState(false);
+  const [link,setLink]=useState<{name:string;url:string}>(), [linkError,setLinkError]=useState(''),[linkBusy,setLinkBusy]=useState(false),[copied,setCopied]=useState(false);
   async function productLink(product:MerchantProduct) {
-    setLinkBusy(true);setLinkError('');setLink(undefined);
+    setLinkBusy(true);setLinkError('');setLink(undefined);setCopied(false);
     try {
       const {key}=await api<{key:string}>(customerData+'/manu/links',{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'logistics-os'},body:JSON.stringify({productId:product.id})});
       setLink({name:[product.name,product.variant].filter(Boolean).join(' · '),url:location.origin+'/portal/#producto='+key});
@@ -22,6 +22,8 @@ export default function CustomerProducts({ revision, own = false, commercial = f
     finally{setLinkBusy(false);}
   }
   const editor = useRef<HTMLDivElement>(null);
+  const linkField=useRef<HTMLInputElement>(null);
+  useEffect(()=>{if(link)linkField.current?.scrollIntoView({block:'nearest'});},[link]);
   useEffect(() => { if (action) { editor.current?.scrollIntoView({block:'nearest'}); editor.current?.querySelector<HTMLElement>('input:not([readonly]),button[type="submit"]')?.focus({preventScroll:true}); } }, [action]);
   function open(next: EditorAction) { setNotice(''); setAction(next); }
   const query = new URLSearchParams({ q: search.trim(), ...(own ? {own:filter || 'all'} : {active:filter}), limit: String(pageSize), offset: String(page * pageSize) });
@@ -60,7 +62,15 @@ export default function CustomerProducts({ revision, own = false, commercial = f
     {action && <div ref={editor}><MerchantEditor key={action.mode + (action.product?.id ?? '') + String(action.stock ?? false)} action={action} own={own || !!action.stock}
       onClose={() => setAction(undefined)} onSaved={count => {setAction(undefined); setNotice(count ? 'Cambios guardados · ' + count : 'La carga ya estaba al día.'); setPage(0); refresh();}} /></div>}
     {linkError && <p className="notice error" role="alert">{linkError}</p>}
-    {link && <div className="customer-table-tools"><label className="field">Enlace de producto · {link.name}<input readOnly value={link.url} onFocus={e=>e.target.select()}/></label><a className="button button-secondary" href={link.url} target="_blank" rel="noreferrer">Abrir enlace</a></div>}
+    {link && <div className="customer-table-tools manu-product-link"><label className="field">Enlace de producto · {link.name}<input ref={linkField} readOnly value={link.url} onFocus={e=>e.target.select()}/></label><button className="button button-secondary" type="button" onClick={async()=>{
+      try {await navigator.clipboard.writeText(link.url);setCopied(true);}
+      catch {
+        linkField.current?.focus();
+        linkField.current?.select();
+        if(document.execCommand('copy')) setCopied(true);
+        else setLinkError('El enlace está seleccionado. Usá la opción Copiar de tu navegador.');
+      }
+    }}>{copied?'Copiado':'Copiar enlace'}</button><a className="button button-secondary" href={link.url} target="_blank" rel="noreferrer">Abrir enlace</a></div>}
     {notice && <p role="status" className="notice">{notice}</p>}
     {result.status === 'loading' && <p className="muted" role="status">Consultando catálogo…</p>}
     {result.status === 'error' && <p className="notice error" role="alert">{result.message}</p>}

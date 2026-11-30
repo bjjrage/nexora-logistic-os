@@ -87,7 +87,7 @@ async function merchantZones(actor: SalesActor) {
   const features = matches[0].coverage.features;
   ensure(new Set(features.map(item => item.properties.code)).size === features.length,
     'ZONE_CONFIG_UNAVAILABLE', 'El comercio tiene códigos de zona duplicados.', 503);
-  return { version: config.version, features };
+  return { version: config.version, features, source:config.source };
 }
 
 type GeocodeDelivery = (address: string, signal: AbortSignal) => Promise<unknown[]>;
@@ -98,14 +98,14 @@ function nominatimUrl() {
   return url;
 }
 
-export async function commercialCoverageConfigured(actor:SalesActor) {
+export async function commercialCoverageConfiguration(actor:SalesActor) {
   try {
     nominatimUrl();
-    const {features}=await merchantZones(actor);
+    const {features,source}=await merchantZones(actor);
     const policy=actor.clientId&&salesPolicy(actor.orgId,actor.clientId);
-    return Boolean(policy && features.every(feature=>policy.zones.some(zone=>zone.code===feature.properties.code)));
+    return policy && features.every(feature=>policy.zones.some(zone=>zone.code===feature.properties.code))?source:null;
   } catch(error) {
-    if(error instanceof DomainError) return false;
+    if(error instanceof DomainError) return null;
     throw error;
   }
 }
