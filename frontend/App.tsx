@@ -1,3 +1,4 @@
+import HelpTip from './HelpTip';
 import RouteOrderManagement from './RouteOrderManagement';
 import RouteItinerary from './RouteItinerary';
 import ReservedDispatch from './ReservedDispatch';
@@ -45,6 +46,7 @@ type Vehicle = Entity & {
   available?: boolean | string;
 };
 type Shipment = Entity & {
+  createdAt: string;
   clientId: string;
   reference: string;
   originText: string;
@@ -749,6 +751,13 @@ function HomeView({ data, go, role }: { data: Bootstrap; go: (page: Page, routeI
   );
 }
 
+const shipmentKpis = [
+  { id: "delivered", label: "Entregados completos", caption: "Ver entregados" },
+  { id: "partial", label: "Entregas parciales", caption: "Ver entregas parciales" },
+  { id: "refused", label: "Con rechazo", caption: "Ver rechazos" },
+  { id: "unattempted", label: "Sin primer intento", caption: "Ver pendientes de visita" },
+] as const;
+
 function shipmentSearchText(value: string) {
   return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
 }
@@ -762,6 +771,8 @@ function ShipmentsView({ data, action, busy, uploadEvidence, role, initialShipme
   const [shipmentQuery, setShipmentQuery] = useState("");
   const [shipmentClient, setShipmentClient] = useState("");
   const [shipmentProgress, setShipmentProgress] = useState("");
+  const [registeredFrom, setRegisteredFrom] = useState("");
+  const [registeredTo, setRegisteredTo] = useState("");
   const [shipmentTask,setShipmentTask] = useState('list');
   const [clientId, setClientId] = useState("");
   const [reference, setReference] = useState("");
@@ -780,16 +791,44 @@ function ShipmentsView({ data, action, busy, uploadEvidence, role, initialShipme
   const receiptOptions = parcels.filter((parcel) => parcel.state === "EXPECTED" && parcel.custodyType === "SENDER");
   const clientNames = useMemo(() => new Map(data.clients.map((client) => [client.id, client.name])), [data.clients]);
   const query = shipmentSearchText(shipmentQuery);
-  const hasShipmentFilters = Boolean(query || shipmentClient || shipmentProgress);
-  const filteredShipments = data.shipments.filter(shipment => {
-    if (shipmentClient && shipment.clientId !== shipmentClient) return false;
-    const { expected, received, delivered, pending } = shipment.counts;
-    if (shipmentProgress === "receiving" && received >= expected) return false;
-    if (shipmentProgress === "pending" && pending <= 0) return false;
-    if (shipmentProgress === "delivered" && !(expected > 0 && delivered === expected)) return false;
+  const hasShipmentFilters = Boolean(query || shipmentClient || shipmentProgress || registeredFrom || registeredTo);
+  const dateRangeInvalid = Boolean(registeredFrom && registeredTo && registeredFrom > registeredTo);
+  const dateFormat = new Intl.DateTimeFormat("sv-SE", { timeZone: data.organization.timezone, year: "numeric", month: "2-digit", day: "2-digit" });
+  const deliveryStops = new Map(data.stops.filter(stop => stop.kind !== "PICKUP").map(stop => [stop.id, stop.shipmentId]));
+  const attemptedShipments = new Set<string>();
+  const refusedShipments = new Set<string>();
+  for (const attempt of data.attempts) {
+    const shipmentId = deliveryStops.get(attempt.stopId);
+    if (!shipmentId) continue;
+    attemptedShipments.add(shipmentId);
+    if (attempt.reasonCode === "REFUSED") refusedShipments.add(shipmentId);
+  }
+
+  const matchingShipments = data.shipments.filter(shipment => {
+    if (dateRangeInvalid || (shipmentClient && shipment.clientId !== shipmentClient)) return false;
+    if (registeredFrom || registeredTo) {
+      const registeredAt = new Date(shipment.createdAt);
+      if (!Number.isFinite(registeredAt.getTime())) return false;
+      const date = dateFormat.format(registeredAt);
+      if ((registeredFrom && date < registeredFrom) || (registeredTo && date > registeredTo)) return false;
+    }
     return !query || [shipment.reference, clientNames.get(shipment.clientId), shipment.destinationText, shipment.recipientName]
       .some(value => value && shipmentSearchText(value).includes(query));
   });
+  const shipmentResults = matchingShipments.map(shipment => {
+    const { expected, received, delivered, pending } = shipment.counts;
+    return { shipment, progress: {
+      receiving: received < expected,
+      pending: pending > 0,
+      delivered: expected > 0 && delivered === expected,
+      partial: delivered > 0 && delivered < expected,
+      refused: refusedShipments.has(shipment.id),
+      unattempted: expected > 0 && delivered === 0 && !attemptedShipments.has(shipment.id),
+    } };
+  });
+  const filteredShipments = shipmentResults
+    .filter(({progress}) => !shipmentProgress || progress[shipmentProgress as keyof typeof progress])
+    .map(({shipment}) => shipment);
   const selectedParcelIds = new Set(parcels.map((parcel) => parcel.id));
   const selectedStopIds = new Set(data.stops.filter((stop) => stop.shipmentId === selected?.id).map((stop) => stop.id));
   const shipmentTimeline = [
@@ -828,7 +867,24 @@ function ShipmentsView({ data, action, busy, uploadEvidence, role, initialShipme
 
   return (
     <>
-      <SectionTitle eyebrow="INGRESO Y CONTROL" title="Envíos" description="Consultá cada envío y sus bultos." action={<div className="heading-actions">{canCreate && <button className="button button-primary" onClick={()=>setShipmentTask(value=>value==='create'?'list':'create')}><Plus aria-hidden="true" />{shipmentTask==='create'?'Cerrar alta':'Nuevo envío'}</button>}{canReceive && <button className="button button-secondary" onClick={()=>setShipmentTask(value=>value==='receive'?'list':'receive')}>{shipmentTask==='receive'?'Cerrar recepción':'Recibir bultos'}</button>}</div>} />
+      <SectionTitle eyebrow="INGRESO Y CONTROL" title="Envíos" />
+      <section aria-label="Indicadores de envíos">
+        <div className="button-row">
+          <HelpTip label="Criterios de los indicadores">
+            Cada tarjeta cuenta envíos. Un rechazo sigue contando aunque el envío se entregue después.
+            Las fechas corresponden al registro del envío.
+          </HelpTip>
+        </div>
+        <div className="stat-grid">
+          {shipmentKpis.map(({id, label, caption}) => (
+            <StatCard key={id} label={label}
+              value={dateRangeInvalid ? "—" : shipmentResults.filter(({progress}) => progress[id]).length.toLocaleString("es-PY")}
+              caption={caption} aria-pressed={shipmentProgress === id}
+              onClick={() => setShipmentProgress(current => current === id ? "" : id)} />
+          ))}
+        </div>
+      </section>
+      {(canCreate || canReceive) && <div className="heading-actions">{canCreate && <button className="button button-primary" onClick={()=>setShipmentTask(value=>value==='create'?'list':'create')}><Plus aria-hidden="true" />{shipmentTask==='create'?'Cerrar alta':'Nuevo envío'}</button>}{canReceive && <button className="button button-secondary" onClick={()=>setShipmentTask(value=>value==='receive'?'list':'receive')}>{shipmentTask==='receive'?'Cerrar recepción':'Recibir bultos'}</button>}</div>}
       <div>
         {canCreate && shipmentTask === "create" && <Panel title="Registrar envío" description="Los bultos llegan preparados para su distribución.">
           {data.clients.length === 0 ? <div className="notice notice-neutral">Primero registrá un cliente para declarar un envío.</div> : (
@@ -882,13 +938,19 @@ function ShipmentsView({ data, action, busy, uploadEvidence, role, initialShipme
             <option value="">Todos los envíos</option>
             <option value="receiving">Pendientes de recepción</option>
             <option value="pending">Con bultos pendientes</option>
-            <option value="delivered">Entregados completos</option>
+            {shipmentKpis.map(({id, label}) => <option key={id} value={id}>{label}</option>)}
           </select></Field>
         </div>}
+        {data.shipments.length > 0 && <div className="form-grid" aria-label="Fecha de registro">
+          <Field label="Registrado desde"><input type="date" value={registeredFrom} max={registeredTo || undefined} aria-invalid={dateRangeInvalid} onChange={event => setRegisteredFrom(event.target.value)} /></Field>
+          <Field label="Registrado hasta"><input type="date" value={registeredTo} min={registeredFrom || undefined} aria-invalid={dateRangeInvalid} onChange={event => setRegisteredTo(event.target.value)} /></Field>
+        </div>}
+        {dateRangeInvalid && <p role="alert" className="notice error">La fecha inicial debe ser anterior o igual a la fecha final.</p>}
         {hasShipmentFilters && <div className="button-row">
           <small role="status">{filteredShipments.length} de {data.shipments.length} envíos</small>
           <button type="button" className="text-button" onClick={() => {
             setShipmentQuery(""); setShipmentClient(""); setShipmentProgress("");
+            setRegisteredFrom(""); setRegisteredTo("");
           }}>Limpiar filtros</button>
         </div>}
         {data.shipments.length === 0 ? <EmptyState>Cuando registres el primer envío, aparecerá aquí.</EmptyState> : filteredShipments.length === 0 ? <EmptyState>Ningún envío coincide con los filtros.</EmptyState> : (
