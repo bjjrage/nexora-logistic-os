@@ -749,12 +749,19 @@ function HomeView({ data, go, role }: { data: Bootstrap; go: (page: Page, routeI
   );
 }
 
+function shipmentSearchText(value: string) {
+  return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+}
+
 function ShipmentsView({ data, action, busy, uploadEvidence, role, initialShipmentId = "" }: {
   data: Bootstrap; action: Action; busy: boolean; uploadEvidence: EvidenceUpload; role: Role; initialShipmentId?:string;
 }) {
   const canCreate = isOpsRole(role);
   const canReceive = canDepotRole(role);
   const [selectedId, setSelectedId] = useState(initialShipmentId);
+  const [shipmentQuery, setShipmentQuery] = useState("");
+  const [shipmentClient, setShipmentClient] = useState("");
+  const [shipmentProgress, setShipmentProgress] = useState("");
   const [shipmentTask,setShipmentTask] = useState('list');
   const [clientId, setClientId] = useState("");
   const [reference, setReference] = useState("");
@@ -772,6 +779,17 @@ function ShipmentsView({ data, action, busy, uploadEvidence, role, initialShipme
   const parcels = selected ? data.parcels.filter((parcel) => parcel.shipmentId === selected.id) : [];
   const receiptOptions = parcels.filter((parcel) => parcel.state === "EXPECTED" && parcel.custodyType === "SENDER");
   const clientNames = useMemo(() => new Map(data.clients.map((client) => [client.id, client.name])), [data.clients]);
+  const query = shipmentSearchText(shipmentQuery);
+  const hasShipmentFilters = Boolean(query || shipmentClient || shipmentProgress);
+  const filteredShipments = data.shipments.filter(shipment => {
+    if (shipmentClient && shipment.clientId !== shipmentClient) return false;
+    const { expected, received, delivered, pending } = shipment.counts;
+    if (shipmentProgress === "receiving" && received >= expected) return false;
+    if (shipmentProgress === "pending" && pending <= 0) return false;
+    if (shipmentProgress === "delivered" && !(expected > 0 && delivered === expected)) return false;
+    return !query || [shipment.reference, clientNames.get(shipment.clientId), shipment.destinationText, shipment.recipientName]
+      .some(value => value && shipmentSearchText(value).includes(query));
+  });
   const selectedParcelIds = new Set(parcels.map((parcel) => parcel.id));
   const selectedStopIds = new Set(data.stops.filter((stop) => stop.shipmentId === selected?.id).map((stop) => stop.id));
   const shipmentTimeline = [
@@ -853,11 +871,30 @@ function ShipmentsView({ data, action, busy, uploadEvidence, role, initialShipme
           )}
         </Panel>}
       </div>
-      <Panel title="Envíos registrados" description="Seleccioná un envío para ver conteos, bultos y trazabilidad.">
-        {data.shipments.length === 0 ? <EmptyState>Cuando registres el primer envío, aparecerá aquí.</EmptyState> : (
+      <Panel title="Envíos registrados">
+        {data.shipments.length > 0 && <div className="inventory-filterbar" role="search" aria-label="Filtrar envíos">
+          <Field label="Buscar envío"><input type="search" value={shipmentQuery} placeholder="Referencia, cliente, destinatario o destino" onChange={event => setShipmentQuery(event.target.value)} /></Field>
+          <Field label="Cliente"><select aria-label="Cliente del envío" value={shipmentClient} onChange={event => setShipmentClient(event.target.value)}>
+            <option value="">Todos los clientes</option>
+            {data.clients.map(client => <option key={client.id} value={client.id}>{client.name}</option>)}
+          </select></Field>
+          <Field label="Avance"><select aria-label="Avance del envío" value={shipmentProgress} onChange={event => setShipmentProgress(event.target.value)}>
+            <option value="">Todos los envíos</option>
+            <option value="receiving">Pendientes de recepción</option>
+            <option value="pending">Con bultos pendientes</option>
+            <option value="delivered">Entregados completos</option>
+          </select></Field>
+        </div>}
+        {hasShipmentFilters && <div className="button-row">
+          <small role="status">{filteredShipments.length} de {data.shipments.length} envíos</small>
+          <button type="button" className="text-button" onClick={() => {
+            setShipmentQuery(""); setShipmentClient(""); setShipmentProgress("");
+          }}>Limpiar filtros</button>
+        </div>}
+        {data.shipments.length === 0 ? <EmptyState>Cuando registres el primer envío, aparecerá aquí.</EmptyState> : filteredShipments.length === 0 ? <EmptyState>Ningún envío coincide con los filtros.</EmptyState> : (
           <div className="table-wrap"><table className="table">
             <thead><tr><th>Referencia</th><th>Cliente</th><th>Destino</th><th>Recibidos</th><th>Entregados</th><th>Pendientes</th></tr></thead>
-            <tbody>{data.shipments.map((shipment) => <tr key={shipment.id} className={selected?.id === shipment.id ? "row-selected" : ""} onClick={() => setSelectedId(shipment.id)}>
+            <tbody>{filteredShipments.map((shipment) => <tr key={shipment.id} className={selected?.id === shipment.id ? "row-selected" : ""} onClick={() => setSelectedId(shipment.id)}>
               <td><button className="text-button" onClick={(event) => { event.stopPropagation(); setSelectedId(shipment.id); }}>{shipment.reference}</button></td>
               <td>{clientNames.get(shipment.clientId) ?? shipment.clientId}</td><td>{shipment.destinationText}</td>
               <td>{shipment.counts.received} / {shipment.counts.expected}</td><td>{shipment.counts.delivered}</td><td>{shipment.counts.pending}</td>
@@ -865,7 +902,7 @@ function ShipmentsView({ data, action, busy, uploadEvidence, role, initialShipme
           </table></div>
         )}
       </Panel>
-      {selected && <div className="grid-2">
+      {selected && (!hasShipmentFilters || filteredShipments.some(shipment => shipment.id === selected.id)) && <div className="grid-2">
         <Panel title={"Detalle · " + selected.reference}>
           <div className="detail-grid">
             <div><small>Origen</small><strong>{selected.originText}</strong></div><div><small>Destino</small><strong>{selected.destinationText}</strong></div>
