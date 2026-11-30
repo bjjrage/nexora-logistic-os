@@ -228,7 +228,7 @@
 .empty-state svg { width:26px; height:26px; }
 .empty-state h3, .empty-state p { margin:0; }
 .modal-backdrop { position:fixed; z-index:1200; inset:0; display:grid; place-items:center; padding:20px; overflow:auto; background:#08182bc2; }
-.modal-card { width:min(100%,800px); max-height:calc(100vh - 40px); overflow:auto; padding:22px; border:1px solid var(--line); border-radius:14px; background:#fff; box-shadow:0 20px 70px #07152b40; }
+.modal-card { width:min(100%,800px); max-height:calc(var(--viewport-height, 100vh) - 40px); overflow:auto; padding:22px; border:1px solid var(--line); border-radius:14px; background:#fff; box-shadow:0 20px 70px #07152b40; }
 .modal-card-narrow { width:min(100%,520px); }
 .modal-card .card-header { margin-bottom:16px; }
 .modal-card .card-header h2 { margin:0; }
@@ -264,7 +264,7 @@
   .return-order-card > .return-evidence-list, .return-order-card > .quarantine-release { grid-column:auto; }
   .catalog-counts { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .modal-backdrop { padding:8px; place-items:end center; }
-  .modal-card { max-height:calc(100vh - 16px); padding:16px; border-radius:14px 14px 8px 8px; }
+  .modal-card { max-height:calc(var(--viewport-height, 100vh) - 16px); padding:16px; border-radius:14px 14px 8px 8px; }
 }
 @media(max-width:800px) {
   .customer-access-methods { grid-template-columns:minmax(0,1fr); }

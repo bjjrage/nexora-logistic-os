@@ -1,3 +1,10 @@
+.os-viewport {
+  --os-scale: .8;
+  --viewport-height: calc(100vh / var(--os-scale));
+  --dynamic-viewport-height: calc(100dvh / var(--os-scale));
+  --viewport-width: calc(100vw / var(--os-scale));
+  zoom: var(--os-scale);
+}
 /* Nexora OS: compact open sections, capsule controls, high contrast. */
 :root {
   color-scheme:light; font-family:Inter,system-ui,sans-serif; font-synthesis:none;
@@ -37,8 +44,8 @@ small { font-size:11px; line-height:1.4; }
 .eyebrow::before { content:''; width:16px; height:2px; border-radius:9px; background:var(--red); }
 
 /* Application rail */
-.app-shell { display:grid; grid-template-columns:var(--sidebar-width) minmax(0,1fr); min-height:100vh; }
-.sidebar { position:sticky; top:0; height:100dvh; min-height:480px; display:flex; flex-direction:column; gap:20px; padding:24px 16px 16px; background:#fff; border-right:1px solid var(--line); overflow-y:auto; }
+.app-shell { display:grid; grid-template-columns:var(--sidebar-width) minmax(0,1fr); min-height:var(--viewport-height, 100vh); }
+.sidebar { position:sticky; top:0; height:var(--dynamic-viewport-height, 100dvh); min-height:480px; display:flex; flex-direction:column; gap:20px; padding:24px 16px 16px; background:#fff; border-right:1px solid var(--line); overflow-y:auto; }
 .brand { display:flex; flex-direction:column; align-items:flex-start; gap:7px; }
 .brand-caption { color:var(--muted); font-size:9px; letter-spacing:.15em; text-transform:uppercase; padding-left:4px; }
 .sidebar .nexora-brand { gap:2px; }
@@ -328,7 +335,7 @@ tbody tr:hover { background:#f0f1f4; }
 .pickup-form { margin-top:10px; }
 
 /* Authentication */
-.auth-shell { display:grid; grid-template-columns:1fr 1fr; min-height:100dvh; background:#fff; }
+.auth-shell { display:grid; grid-template-columns:1fr 1fr; min-height:var(--dynamic-viewport-height, 100dvh); background:#fff; }
 .auth-story { display:flex; flex-direction:column; justify-content:space-between; padding:clamp(30px,6vw,82px); color:var(--navy); background:transparent; }
 .auth-story .auth-wordmark { color:var(--navy); font-family:Manrope,sans-serif; font-size:17px; letter-spacing:.18em; font-weight:800; }
 .auth-story .auth-wordmark span { color:var(--red); }
