@@ -249,9 +249,10 @@ function StateBadge({ value, label }: { value: string; label?:string }) {
   return <span className={"badge " + tone}>{label??displayState(value)}</span>;
 }
 
-function SectionTitle({ eyebrow, title, description, action }: {
+function SectionTitle({ eyebrow, title, titleHelp, description, action }: {
   eyebrow: string;
   title: string;
+  titleHelp?: ReactNode;
   description?: string;
   action?: ReactNode;
 }) {
@@ -259,7 +260,7 @@ function SectionTitle({ eyebrow, title, description, action }: {
     <div className="page-heading">
       <div>
         <p className="eyebrow">{eyebrow}</p>
-        <h1>{title}</h1>
+        {titleHelp ? <div className="help-label"><h1>{title}</h1>{titleHelp}</div> : <h1>{title}</h1>}
         {description && <p className="muted">{description}</p>}
       </div>
       {action}
@@ -867,14 +868,13 @@ function ShipmentsView({ data, action, busy, uploadEvidence, role, initialShipme
 
   return (
     <>
-      <SectionTitle eyebrow="INGRESO Y CONTROL" title="Envíos" />
+      <SectionTitle eyebrow="INGRESO Y CONTROL" title="Envíos" titleHelp={
+        <HelpTip label="Criterios de los indicadores">
+          Cada tarjeta cuenta envíos. Un rechazo sigue contando aunque el envío se entregue después.
+          Las fechas corresponden al registro del envío.
+        </HelpTip>
+      } />
       <section aria-label="Indicadores de envíos">
-        <div className="button-row">
-          <HelpTip label="Criterios de los indicadores">
-            Cada tarjeta cuenta envíos. Un rechazo sigue contando aunque el envío se entregue después.
-            Las fechas corresponden al registro del envío.
-          </HelpTip>
-        </div>
         <div className="stat-grid">
           {shipmentKpis.map(({id, label, caption}) => (
             <StatCard key={id} label={label}
@@ -884,7 +884,7 @@ function ShipmentsView({ data, action, busy, uploadEvidence, role, initialShipme
           ))}
         </div>
       </section>
-      {(canCreate || canReceive) && <div className="heading-actions">{canCreate && <button className="button button-primary" onClick={()=>setShipmentTask(value=>value==='create'?'list':'create')}><Plus aria-hidden="true" />{shipmentTask==='create'?'Cerrar alta':'Nuevo envío'}</button>}{canReceive && <button className="button button-secondary" onClick={()=>setShipmentTask(value=>value==='receive'?'list':'receive')}>{shipmentTask==='receive'?'Cerrar recepción':'Recibir bultos'}</button>}</div>}
+      {(canCreate || canReceive) && <div className="heading-actions shipment-actions">{canCreate && <button className="button button-primary" onClick={()=>setShipmentTask(value=>value==='create'?'list':'create')}><Plus aria-hidden="true" />{shipmentTask==='create'?'Cerrar alta':'Nuevo envío'}</button>}{canReceive && <button className="button button-secondary" onClick={()=>setShipmentTask(value=>value==='receive'?'list':'receive')}>{shipmentTask==='receive'?'Cerrar recepción':'Recibir bultos'}</button>}</div>}
       <div>
         {canCreate && shipmentTask === "create" && <Panel title="Registrar envío" description="Los bultos llegan preparados para su distribución.">
           {data.clients.length === 0 ? <div className="notice notice-neutral">Primero registrá un cliente para declarar un envío.</div> : (
