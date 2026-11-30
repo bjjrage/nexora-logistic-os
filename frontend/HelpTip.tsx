@@ -19,7 +19,10 @@ export default function HelpTip({label,children,id}:{label:string;children:React
     const anchor=trigger.current.getBoundingClientRect(),tip=popup.current.getBoundingClientRect();
     const left=Math.max(12,Math.min(anchor.left,window.innerWidth-tip.width-12));
     const top=anchor.bottom+8+tip.height<=window.innerHeight-12?anchor.bottom+8:Math.max(12,anchor.top-tip.height-8);
-    setPosition(current=>current.left===left&&current.top===top?current:{left,top});
+    // DOM rectangles are in viewport pixels, while fixed offsets use the page scale.
+    const scale = Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+    const position = {left: left / scale, top: top / scale};
+    setPosition(current => current.left === position.left && current.top === position.top ? current : position);
   },[]);
   useLayoutEffect(()=>{if(open)reposition();},[open,reposition]);
 

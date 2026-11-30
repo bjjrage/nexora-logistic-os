@@ -71,6 +71,7 @@ test('Clientes → Depósito habilita, suspende y reactiva un portal de consulta
     await page.setViewportSize({width:1280,height:720});
     const osKpi=page.locator('.stat-card').first();
     await expect(osKpi).toBeVisible();
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).zoom)).toBe('0.8');
     const osDesktop=await kpiStates(page,osKpi,'.local/os-kpi-hover-desktop.png');
     expect(osDesktop.hover[0]['background-color']).toBe('rgb(7, 28, 56)');
     expect(osDesktop.hover[0].transform).toBe('matrix(1, 0, 0, 1, 0, -3)');
@@ -188,6 +189,7 @@ test('Clientes → Depósito habilita, suspende y reactiva un portal de consulta
     await desktopNav.getByRole('link',{name:'Inicio',exact:true}).click();
     const metrics=customer.getByRole('region',{name:'Resumen de cuenta',exact:true}).getByRole('button');
     await expect(metrics).toHaveCount(5);
+    expect(await customer.evaluate(() => getComputedStyle(document.documentElement).zoom)).toBe('0.8');
     for(const [index,metric] of (await metrics.all()).entries()){
       expect(await kpiStates(customer,metric,index===0?'.local/customer-kpi-hover-desktop.png':undefined)).toEqual(osDesktop);
     }
