@@ -1,5 +1,5 @@
 .os-viewport {
-  --os-scale: .8;
+  --os-scale: .9;
   --viewport-height: calc(100vh / var(--os-scale));
   --dynamic-viewport-height: calc(100dvh / var(--os-scale));
   --viewport-width: calc(100vw / var(--os-scale));
