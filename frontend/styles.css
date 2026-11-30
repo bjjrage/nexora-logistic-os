@@ -85,6 +85,7 @@ small { font-size:11px; line-height:1.4; }
 .page-heading p { margin-top:7px; color:var(--muted); font-size:12px; }
 .page-heading > div { min-width:0; }
 .heading-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.shipment-actions { margin-bottom:16px; }
 .live-label { display:inline-flex; align-items:center; gap:6px; font-size:10px; color:var(--muted); }
 
 /* Unboxed sections retain an explicit title/body hierarchy. */
