@@ -772,6 +772,7 @@ function ShipmentsView({ data, action, busy, uploadEvidence, role, initialShipme
   const [shipmentQuery, setShipmentQuery] = useState("");
   const [shipmentClient, setShipmentClient] = useState("");
   const [shipmentProgress, setShipmentProgress] = useState("");
+  const [showShipmentFilters, setShowShipmentFilters] = useState(false);
   const [registeredFrom, setRegisteredFrom] = useState("");
   const [registeredTo, setRegisteredTo] = useState("");
   const [shipmentTask,setShipmentTask] = useState('list');
@@ -792,7 +793,8 @@ function ShipmentsView({ data, action, busy, uploadEvidence, role, initialShipme
   const receiptOptions = parcels.filter((parcel) => parcel.state === "EXPECTED" && parcel.custodyType === "SENDER");
   const clientNames = useMemo(() => new Map(data.clients.map((client) => [client.id, client.name])), [data.clients]);
   const query = shipmentSearchText(shipmentQuery);
-  const hasShipmentFilters = Boolean(query || shipmentClient || shipmentProgress || registeredFrom || registeredTo);
+  const activeShipmentFilters = Number(Boolean(shipmentClient)) + Number(Boolean(shipmentProgress)) + Number(Boolean(registeredFrom || registeredTo));
+  const hasShipmentFilters = Boolean(query || activeShipmentFilters);
   const dateRangeInvalid = Boolean(registeredFrom && registeredTo && registeredFrom > registeredTo);
   const dateFormat = new Intl.DateTimeFormat("sv-SE", { timeZone: data.organization.timezone, year: "numeric", month: "2-digit", day: "2-digit" });
   const deliveryStops = new Map(data.stops.filter(stop => stop.kind !== "PICKUP").map(stop => [stop.id, stop.shipmentId]));
@@ -928,24 +930,34 @@ function ShipmentsView({ data, action, busy, uploadEvidence, role, initialShipme
         </Panel>}
       </div>
       <Panel title="Envíos registrados">
-        {data.shipments.length > 0 && <div className="inventory-filterbar" role="search" aria-label="Filtrar envíos">
-          <Field label="Buscar envío"><input type="search" value={shipmentQuery} placeholder="Referencia, cliente, destinatario o destino" onChange={event => setShipmentQuery(event.target.value)} /></Field>
-          <Field label="Cliente"><select aria-label="Cliente del envío" value={shipmentClient} onChange={event => setShipmentClient(event.target.value)}>
-            <option value="">Todos los clientes</option>
-            {data.clients.map(client => <option key={client.id} value={client.id}>{client.name}</option>)}
-          </select></Field>
-          <Field label="Avance"><select aria-label="Avance del envío" value={shipmentProgress} onChange={event => setShipmentProgress(event.target.value)}>
-            <option value="">Todos los envíos</option>
-            <option value="receiving">Pendientes de recepción</option>
-            <option value="pending">Con bultos pendientes</option>
-            {shipmentKpis.map(({id, label}) => <option key={id} value={id}>{label}</option>)}
-          </select></Field>
+        {data.shipments.length > 0 && <div className="shipment-filters" role="search" aria-label="Filtrar envíos">
+          <div className="shipment-filter-toolbar">
+            <label className="search-field">
+              <input type="search" aria-label="Buscar envío" value={shipmentQuery} placeholder="Buscar envío" onChange={event => setShipmentQuery(event.target.value)} />
+            </label>
+            <button type="button" className="button button-secondary" aria-expanded={showShipmentFilters}
+              aria-controls="shipment-filter-fields" onClick={() => setShowShipmentFilters(open => !open)}>
+              Filtros{activeShipmentFilters > 0 ? ` (${activeShipmentFilters})` : ""}
+            </button>
+          </div>
+          <div id="shipment-filter-fields" hidden={!showShipmentFilters}>
+            <div className="shipment-filter-fields">
+              <Field label="Cliente"><select aria-label="Cliente del envío" value={shipmentClient} onChange={event => setShipmentClient(event.target.value)}>
+                <option value="">Todos los clientes</option>
+                {data.clients.map(client => <option key={client.id} value={client.id}>{client.name}</option>)}
+              </select></Field>
+              <Field label="Avance"><select aria-label="Avance del envío" value={shipmentProgress} onChange={event => setShipmentProgress(event.target.value)}>
+                <option value="">Todos los envíos</option>
+                <option value="receiving">Pendientes de recepción</option>
+                <option value="pending">Con bultos pendientes</option>
+                {shipmentKpis.map(({id, label}) => <option key={id} value={id}>{label}</option>)}
+              </select></Field>
+              <Field label="Registrado desde"><input type="date" value={registeredFrom} max={registeredTo || undefined} aria-invalid={dateRangeInvalid} onChange={event => setRegisteredFrom(event.target.value)} /></Field>
+              <Field label="Registrado hasta"><input type="date" value={registeredTo} min={registeredFrom || undefined} aria-invalid={dateRangeInvalid} onChange={event => setRegisteredTo(event.target.value)} /></Field>
+            </div>
+          </div>
+          {dateRangeInvalid && <p role="alert" className="notice error">La fecha inicial debe ser anterior o igual a la fecha final.</p>}
         </div>}
-        {data.shipments.length > 0 && <div className="form-grid" aria-label="Fecha de registro">
-          <Field label="Registrado desde"><input type="date" value={registeredFrom} max={registeredTo || undefined} aria-invalid={dateRangeInvalid} onChange={event => setRegisteredFrom(event.target.value)} /></Field>
-          <Field label="Registrado hasta"><input type="date" value={registeredTo} min={registeredFrom || undefined} aria-invalid={dateRangeInvalid} onChange={event => setRegisteredTo(event.target.value)} /></Field>
-        </div>}
-        {dateRangeInvalid && <p role="alert" className="notice error">La fecha inicial debe ser anterior o igual a la fecha final.</p>}
         {hasShipmentFilters && <div className="button-row">
           <small role="status">{filteredShipments.length} de {data.shipments.length} envíos</small>
           <button type="button" className="text-button" onClick={() => {
