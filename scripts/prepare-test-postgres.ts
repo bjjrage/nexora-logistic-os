@@ -2,6 +2,8 @@ import pg from 'pg';
 import {readFileSync,readdirSync,mkdirSync,writeFileSync,existsSync} from 'node:fs';
 import {randomBytes,randomUUID} from 'node:crypto';
 
+const escapeLiteral = (value: string) => `'${value.replaceAll("'", "''")}'`;
+
 let connection=process.env.PG_TEST_ADMIN_URL;
 if(!connection&&existsSync('.local/staging/init-password'))connection=`postgresql://nexora_test:${readFileSync('.local/staging/init-password','utf8').trim()}@127.0.0.1:55439/postgres`;
 if(!connection)throw new Error('Falta PG_TEST_ADMIN_URL para PostgreSQL aislado. No se usa DATABASE_URL de producción.');
@@ -39,7 +41,7 @@ try{
   }catch(e){await db.query('ROLLBACK');throw e;}
  }
  const password=randomBytes(32).toString('hex');
- await db.query(`ALTER ROLE nexora_runtime LOGIN PASSWORD '${password}'`);
+ await db.query(`ALTER ROLE nexora_runtime LOGIN PASSWORD ${escapeLiteral(password)}`);
  await db.query("INSERT INTO auth.users(id,email) SELECT $1,$2 WHERE NOT EXISTS(SELECT 1 FROM auth.users WHERE email=$2)",[randomUUID(),'nexoralogisticpy@gmail.com']);
  const runtime=new URL(url);runtime.username='nexora_runtime';runtime.password=password;
  mkdirSync('.local/staging',{recursive:true});

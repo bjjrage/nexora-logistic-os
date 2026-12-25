@@ -4,6 +4,8 @@ import pg from 'pg';
 import type { Database, Row, SqlValue } from './database.ts';
 import { DomainError } from './errors.ts';
 
+const quoteIdentifier = (value: string) => `"${value.replaceAll('"', '""')}"`;
+
 // Shared domain SQL uses positional '?' parameters. Preserve literals and quoted identifiers.
 export function postgresSql(sql: string): string {
   let quoted = false, identifier = false, index = 0, result = '';
@@ -47,7 +49,7 @@ export class PostgresStore implements Database {
     const active = this.context.getStore();
     const client = active?.client ?? await this.pool.connect();
     try {
-      if (!active) await client.query(`SET search_path TO "${this.schema}", pg_catalog`);
+      if (!active) await client.query('SELECT set_config($1, $2, false)', ['search_path', `${this.schema}, pg_catalog`]);
       const result = await client.query(postgresSql(sql), params.map(value => value instanceof Uint8Array ? Buffer.from(value) : value));
       return result;
     } catch (error) {
@@ -74,14 +76,15 @@ export class PostgresStore implements Database {
     const active = this.context.getStore();
     if (active) {
       const name = `nexora_savepoint_${++active.savepoint}`;
-      await active.client.query(`SAVEPOINT ${name}`);
-      try { const value = await work(); await active.client.query(`RELEASE SAVEPOINT ${name}`); return value; }
-      catch (error) { await active.client.query(`ROLLBACK TO SAVEPOINT ${name}`); await active.client.query(`RELEASE SAVEPOINT ${name}`); throw this.domainError(error); }
+      const quoted = quoteIdentifier(name);
+      await active.client.query(`SAVEPOINT ${quoted}`);
+      try { const value = await work(); await active.client.query(`RELEASE SAVEPOINT ${quoted}`); return value; }
+      catch (error) { await active.client.query(`ROLLBACK TO SAVEPOINT ${quoted}`); await active.client.query(`RELEASE SAVEPOINT ${quoted}`); throw this.domainError(error); }
     }
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      await client.query(`SET LOCAL search_path TO "${this.schema}", pg_catalog`);
+      await client.query('SELECT set_config($1, $2, true)', ['search_path', `${this.schema}, pg_catalog`]);
       // Preserve the serialized command semantics of the previous SQLite core, across servers.
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`nexora-commands:${this.schema}`]);
       const result = await this.context.run({ client, savepoint: 0 }, work);

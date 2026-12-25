@@ -4,6 +4,8 @@ import {mkdirSync,writeFileSync,readFileSync,createReadStream} from 'node:fs';
 import {resolve} from 'node:path';
 import {createHash} from 'node:crypto';
 
+const quoteIdentifier = (value: string) => `"${value.replaceAll('"', '""')}"`;
+
 const connection=process.env.DATABASE_URL;if(!connection)throw new Error('Falta DATABASE_URL privada.');
 const url=new URL(connection),local=process.env.NODE_ENV==='test'&&['127.0.0.1','localhost'].includes(url.hostname)&&url.pathname.startsWith('/nexora_test');
 const ca=resolve(process.env.PGSSLROOTCERT??'server/certs/supabase-prod-ca-2021.crt');
@@ -23,7 +25,7 @@ try{
  for(const table of tables)if(!table.readable||table.relrowsecurity&&!table.unrestricted&&!local)throw new Error(`Backup incompleto: permisos insuficientes en ${table.schema}.${table.name}`);
  const snapshot=(await db.query('SELECT pg_export_snapshot() AS id')).rows[0].id;
  const manifest=[];
- for(const table of tables){const name=`"${table.schema.replaceAll('"','""')}"."${table.name.replaceAll('"','""')}"`;const result=(await db.query(`SELECT count(*)::text AS rows,md5(COALESCE(string_agg(md5(row_to_json(t)::text),'' ORDER BY md5(row_to_json(t)::text)),'')) AS digest FROM ${name} t`)).rows[0];manifest.push({schema:table.schema,name:table.name,...result});}
+ for(const table of tables){const name=`${quoteIdentifier(table.schema)}.${quoteIdentifier(table.name)}`;const result=(await db.query(`SELECT count(*)::text AS rows,md5(COALESCE(string_agg(md5(row_to_json(t)::text),'' ORDER BY md5(row_to_json(t)::text)),'')) AS digest FROM ${name} t`)).rows[0];manifest.push({schema:table.schema,name:table.name,...result});}
  const file=resolve(directory,'os.dump'),binary=process.env.PG_DUMP_BIN??'pg_dump';
  const args=['--format=custom','--no-owner','--no-acl','--enable-row-security',`--snapshot=${snapshot}`,`--file=${file}`,...schemas.map(s=>`--schema=${s}`)];
  await new Promise<void>((ok,fail)=>{const child=spawn(binary,args,{stdio:['ignore','ignore','pipe'],windowsHide:true,env:{...process.env,PGHOST:url.hostname,PGPORT:url.port||'5432',PGUSER:decodeURIComponent(url.username),PGPASSWORD:decodeURIComponent(url.password),PGDATABASE:url.pathname.slice(1),PGSSLMODE:local?'disable':'verify-full',PGSSLROOTCERT:ca}});let error='';child.stderr.on('data',d=>{error+=d.toString();});child.once('error',fail);child.once('exit',code=>code===0?ok():fail(new Error(`pg_dump falló (${code}); no se certifica backup. ${error.replace(/postgres(?:ql)?:\/\/\S+/g,'[redacted]')}`)));});
