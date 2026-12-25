@@ -8,6 +8,7 @@ import commercialStyles from '../customer-portal.css?inline';
 import logisticsStyles from './logistics/customer-portal.css?inline';
 import type { ServiceMode } from '../../shared/service-mode';
 import PasswordReset from '../PasswordReset';
+import Privacidad from '../Privacidad';
 import '../fonts.css';
 import '../styles.css';
 
@@ -123,14 +124,28 @@ function PortalApp() {
 }
 
 const isReset = () => new URLSearchParams(location.hash.slice(1)).has('restablecer');
+const isPrivacy = () => location.hash === '#privacidad';
+
 function PortalEntry() {
   const [reset, setReset] = useState(isReset);
+  const [privacy, setPrivacy] = useState(isPrivacy);
   useEffect(() => {
-    const update = () => setReset(isReset());
+    const update = () => {
+      setReset(isReset());
+      setPrivacy(isPrivacy());
+    };
     window.addEventListener('hashchange', update);
     return () => window.removeEventListener('hashchange', update);
   }, []);
-  return reset ? <PasswordReset customer /> : <PortalApp />;
+  if (privacy) return <Privacidad />;
+  return (
+    <>
+      {reset ? <PasswordReset customer /> : <PortalApp />}
+      <footer style={{ position: 'fixed', bottom: 0, width: '100%', background: '#f8f8f8', padding: '8px', textAlign: 'center', fontSize: '14px', zIndex: 1000 }}>
+        <a href="#privacidad">Política de privacidad</a>
+      </footer>
+    </>
+  );
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode><PortalEntry /></StrictMode>);
